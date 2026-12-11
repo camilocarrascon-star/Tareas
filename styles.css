@@ -240,7 +240,11 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .barra-planificadas { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .boton-filtro { border: 0; border-radius: 10px; padding: 10px 14px; background: var(--acento-suave); color: var(--acento); font-size: 15px; font-weight: 600; }
 .boton-filtro.activo { background: var(--negro); color: var(--cyan); }
-.panel-filtros { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 14px 14px; margin-bottom: 12px; }
+.zona-filtros { position: relative; z-index: 26; }
+.fondo-filtros { position: fixed; inset: 0; background: rgba(11,15,20,.45); z-index: 25; }
+.panel-filtros { position: absolute; top: 100%; left: 0; right: 0; z-index: 26; max-height: 70vh; overflow: auto; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 14px 14px; box-shadow: 0 12px 32px rgba(11,15,20,.35); }
+.acciones-filtros { display: flex; gap: 8px; margin-top: 14px; }
+.acciones-filtros button { flex: 1; margin: 0; }
 .panel-filtros select { width: 100%; padding: 11px; font-size: 16px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
 
 .tarea-plan { padding: 10px 12px; margin-bottom: 10px; border-left: 5px solid var(--borde); }
@@ -268,3 +272,27 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 #listaCategorias .fila:first-child { border-top: 0; }
 .barra-planificadas .boton-agregar { padding: 10px 20px; font-size: 15px; }
 .tarea-plan .subtareas { margin-top: 6px; }
+
+/* ---------- Colores suaves de categoría ---------- */
+.cat-c1 { --cat: #fecdd3; --cat-borde: #fda4af; }
+.cat-c2 { --cat: #fed7aa; --cat-borde: #fdba74; }
+.cat-c3 { --cat: #fef08a; --cat-borde: #fde047; }
+.cat-c4 { --cat: #bbf7d0; --cat-borde: #86efac; }
+.cat-c5 { --cat: #99f6e4; --cat-borde: #5eead4; }
+.cat-c6 { --cat: #bfdbfe; --cat-borde: #93c5fd; }
+.cat-c7 { --cat: #ddd6fe; --cat-borde: #c4b5fd; }
+.cat-c8 { --cat: #e2e8f0; --cat-borde: #cbd5e1; }
+.chip-cat.con-color { background: var(--cat); border: 1px solid var(--cat-borde); color: #1f2937; }
+.muestra-cat { display: inline-block; flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%; background: var(--cat); border: 1px solid var(--cat-borde); }
+.boton-color { flex: 0 0 auto; width: 36px; height: 36px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+.opcion-q .muestra-cat { margin-right: 10px; }
+.paleta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 12px; }
+.muestra-grande { height: 48px; border-radius: 12px; border: 2px solid var(--cat-borde); background: var(--cat); font-size: 20px; font-weight: 700; color: #1f2937; }
+.muestra-grande.elegida { border-color: var(--negro); }
+
+/* ---------- Plegar subtareas, confirmaciones ---------- */
+.boton-plegar { flex: 0 0 auto; height: 32px; min-width: 40px; border: 0; border-radius: 10px; padding: 0 8px; background: var(--acento-suave); color: var(--acento); font-size: 13px; font-weight: 700; }
+.boton-peligro { border: 0; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 700; background: var(--error); color: #fff; }
+.hoja-acciones .boton-peligro { background: var(--error); color: #fff; }
+.hoja-sub { color: var(--texto-suave); font-size: 14px; margin: -4px 0 12px; overflow-wrap: anywhere; }
+.texto-error { color: var(--error); }
