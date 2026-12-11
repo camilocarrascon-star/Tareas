@@ -76,11 +76,14 @@
 
   <!-- PLANIFICADAS -->
   <section class="pantalla" id="pantallaPlanificadas" style="display:none;">
-    <div class="barra-planificadas">
-      <button type="button" class="boton-filtro" id="botonFiltro">Filtros</button>
-      <button type="button" class="boton-agregar" id="botonNuevaPlanificada">Nueva</button>
+    <div class="zona-filtros">
+      <div class="barra-planificadas">
+        <button type="button" class="boton-filtro" id="botonFiltro">Filtros</button>
+        <button type="button" class="boton-agregar" id="botonNuevaPlanificada">Nueva</button>
+      </div>
+      <div class="panel-filtros" id="panelFiltros" style="display:none;"></div>
     </div>
-    <div class="panel-filtros" id="panelFiltros" style="display:none;"></div>
+    <div class="fondo-filtros" id="fondoFiltros" style="display:none;"></div>
     <div id="listaPlanificadas"></div>
   </section>
 
@@ -108,8 +111,27 @@
     </div>
 
     <div class="tarjeta">
+      <h2>Conexión con la otra app</h2>
+      <div class="estado-sync-texto" id="estadoSalidaTexto"></div>
+      <p class="texto-suave" id="detalleSalida"></p>
+      <p class="ayuda">Cada tarea planificada con fecha se avisa a la otra app (título y fecha). Si cambias o deshaces algo, se envía la versión actual.</p>
+      <form id="formDestino" novalidate>
+        <label for="campoDestinoUrl">Dirección del script de la otra app</label>
+        <input type="url" id="campoDestinoUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="campoDestinoClave">Clave de la otra app</label>
+        <input type="password" id="campoDestinoClave" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label class="casilla-mostrar"><input type="checkbox" id="mostrarClaveDestino"> Mostrar la clave</label>
+        <label class="casilla-mostrar"><input type="checkbox" id="destinoActivo"> Enviar fechas a la otra app</label>
+        <div class="aviso-formulario" id="avisoDestino" style="display:none;"></div>
+        <button type="submit" class="boton-principal">Guardar conexión</button>
+      </form>
+      <button type="button" class="boton-secundario" id="botonEnviarAhora">Enviar pendientes ahora</button>
+      <button type="button" class="boton-secundario" id="botonReenviarTodo">Reenviar todas las fechas</button>
+    </div>
+
+    <div class="tarjeta">
       <h2>Categorías</h2>
-      <p class="texto-suave">Tócalas para renombrar. Si borras una, sus tareas quedan "sin categoría".</p>
+      <p class="texto-suave">Toca el color para cambiarlo y el nombre para renombrar. Si borras una, sus tareas quedan "sin categoría".</p>
       <form class="form-agregar" id="formCategoria" novalidate>
         <input type="text" id="campoCategoria" placeholder="Nueva categoría" autocomplete="off" enterkeyhint="done">
         <button type="submit" class="boton-agregar">Agregar</button>
