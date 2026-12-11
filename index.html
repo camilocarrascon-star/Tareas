@@ -76,10 +76,12 @@
 
   <!-- PLANIFICADAS -->
   <section class="pantalla" id="pantallaPlanificadas" style="display:none;">
-    <div class="tarjeta">
-      <h2>Planificadas</h2>
-      <p class="texto-suave">Próximo paso: tarjetas con categoría, cuadrante y fecha.</p>
+    <div class="barra-planificadas">
+      <button type="button" class="boton-filtro" id="botonFiltro">Filtros</button>
+      <button type="button" class="boton-agregar" id="botonNuevaPlanificada">Nueva</button>
     </div>
+    <div class="panel-filtros" id="panelFiltros" style="display:none;"></div>
+    <div id="listaPlanificadas"></div>
   </section>
 
   <!-- MÁS -->
@@ -103,6 +105,17 @@
         <button type="submit" class="boton-principal">Guardar y sincronizar</button>
       </form>
       <button type="button" class="boton-secundario" id="botonSincronizarAhora">Sincronizar ahora</button>
+    </div>
+
+    <div class="tarjeta">
+      <h2>Categorías</h2>
+      <p class="texto-suave">Tócalas para renombrar. Si borras una, sus tareas quedan "sin categoría".</p>
+      <form class="form-agregar" id="formCategoria" novalidate>
+        <input type="text" id="campoCategoria" placeholder="Nueva categoría" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="boton-agregar">Agregar</button>
+      </form>
+      <div class="aviso-formulario" id="avisoCategoria" style="display:none;"></div>
+      <div id="listaCategorias"></div>
     </div>
 
     <div class="tarjeta">
