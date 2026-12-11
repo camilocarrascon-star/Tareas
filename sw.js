@@ -4,7 +4,7 @@
 // Usa red primero (máximo 4 s) y cae a la caché si no hay internet.
 // La caché se llama "tareas-v" + VERSION, distinta de la de Compras.
 // ============================================================
-const VERSION = '2';
+const VERSION = '3';
 const CACHE = 'tareas-v' + VERSION;
 const ARCHIVOS = [
   './',
@@ -15,7 +15,9 @@ const ARCHIVOS = [
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
-  'icons/apple-touch-icon.png'
+  'icons/apple-touch-icon.png',
+  'icons/favicon.svg',
+  'icons/favicon-64.png'
 ];
 const TIEMPO_RED_MS = 4000;
 
