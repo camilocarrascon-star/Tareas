@@ -18,9 +18,11 @@
   --error: #dc2626;
   --error-fondo: #fee2e2;
 
-  --prioridad-baja: #a3e635;
-  --prioridad-media: #facc15;
-  --prioridad-alta: #fb923c;
+  /* Matriz de Eisenhower (mismos colores que tenía la prioridad) */
+  --q-hacer: #fb923c;
+  --q-planificar: #facc15;
+  --q-delegar: #a3e635;
+  --q-eliminar: #9ca3af;
 
   --sync-verde: #22c55e;
   --sync-naranja: #f59e0b;
@@ -175,3 +177,61 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .boton-mini { flex: 0 0 auto; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 14px; font-weight: 600; background: var(--negro); color: var(--cyan); }
 .boton-mini.suave { background: var(--acento-suave); color: var(--acento); }
 .cabecera-completadas { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--borde); margin-top: 6px; padding-top: 4px; }
+
+/* ---------- Matriz de Eisenhower ---------- */
+.q-hacer { --q: var(--q-hacer); }
+.q-planificar { --q: var(--q-planificar); }
+.q-delegar { --q: var(--q-delegar); }
+.q-eliminar { --q: var(--q-eliminar); }
+
+.pestanas { display: flex; gap: 6px; background: var(--acento-suave); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
+.pestana { flex: 1; border: 0; border-radius: 9px; background: transparent; color: var(--acento); font-size: 15px; font-weight: 600; padding: 9px 0; }
+.pestana.activa { background: var(--negro); color: var(--cyan); }
+.leyenda-matriz { margin: 0 2px 10px; }
+
+.matriz {
+  display: grid; grid-template-columns: 22px 1fr 1fr; gap: 8px; margin-bottom: 14px;
+}
+.eje { font-size: 12px; font-weight: 700; color: var(--texto-suave); text-align: center; align-self: center; }
+.eje-vertical { writing-mode: vertical-rl; transform: rotate(180deg); justify-self: center; }
+.celda-q {
+  background: var(--tarjeta); border: 1px solid var(--borde); border-top: 5px solid var(--q);
+  border-radius: 12px; padding: 8px; min-height: 120px; min-width: 0;
+}
+.celda-q h3 { margin: 0 0 6px; font-size: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.celda-q h3 small { color: var(--texto-suave); font-weight: 600; }
+.item-matriz {
+  display: block; width: 100%; text-align: left; border: 0; border-radius: 8px; background: var(--fondo); color: var(--texto);
+  font-size: 14px; padding: 7px 8px; margin-top: 5px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.item-matriz small { color: var(--texto-suave); }
+.celda-vacia { color: var(--texto-suave); font-size: 13px; margin: 4px 0 0; }
+.titulo-sin-clasificar { margin: 0 0 4px; font-size: 16px; }
+.lista-sin-clasificar .item-matriz { background: #fff; border: 1px solid var(--borde); }
+
+/* Marca de cuadrante en la lista de Rápidas */
+.fila.con-q { box-shadow: inset 4px 0 0 var(--q); padding-left: 10px; }
+.boton-q { width: 36px; height: 36px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+.punto-q { width: 16px; height: 16px; border-radius: 50%; border: 2px dashed var(--texto-suave); background: transparent; }
+.punto-q.lleno { border: 0; background: var(--q); width: 18px; height: 18px; }
+
+/* Hoja inferior para elegir cuadrante */
+.hoja-fondo { position: fixed; inset: 0; z-index: 50; background: rgba(11, 15, 20, .55); display: flex; align-items: flex-end; justify-content: center; }
+.hoja-inferior {
+  width: 100%; max-width: 640px; background: var(--tarjeta); border-radius: 18px 18px 0 0;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 90vh; overflow-y: auto;
+}
+.hoja-titulo { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.hoja-sub { color: var(--texto-suave); font-size: 14px; margin: 2px 0 10px; }
+.opcion-q {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 2px solid var(--borde);
+  border-radius: 12px; background: #fff; padding: 11px 12px; margin-bottom: 8px; font-size: 16px; color: var(--texto);
+}
+.opcion-q .muestra { flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%; background: var(--q, transparent); border: 2px dashed var(--texto-suave); }
+.opcion-q.q-hacer .muestra, .opcion-q.q-planificar .muestra, .opcion-q.q-delegar .muestra, .opcion-q.q-eliminar .muestra { border: 0; }
+.opcion-q b { display: block; }
+.opcion-q small { color: var(--texto-suave); font-size: 13px; }
+.opcion-q.elegida { border-color: var(--acento); background: var(--acento-suave); }
+.hoja-acciones { display: flex; gap: 8px; margin-top: 4px; }
+.hoja-acciones button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 600; background: var(--acento-suave); color: var(--acento); }

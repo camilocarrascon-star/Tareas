@@ -6,9 +6,9 @@
 
 // Columnas de cada hoja, en el orden en que se crean en el Sheet.
 const SCHEMA = {
-  Rapidas: ['id', 'texto', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado'],
+  Rapidas: ['id', 'texto', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante'],
   CategoriasTareas: ['id', 'nombre', 'orden', 'updatedAt', 'eliminado'],
-  Tareas: ['id', 'descripcion', 'categoriaId', 'prioridad', 'fecha', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado'],
+  Tareas: ['id', 'descripcion', 'categoriaId', 'fecha', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante'],
   Config: ['clave', 'valor', 'updatedAt']
 };
 
@@ -23,8 +23,15 @@ const CLAVE_DE = {
 // Columnas que se guardan como número (1 o 0, u orden). El resto es texto.
 const NUMERICAS = ['hecho', 'eliminado', 'orden'];
 
-// Valores permitidos de prioridad.
-const PRIORIDADES = ['baja', 'media', 'alta'];
+// Matriz de Eisenhower. Reemplaza a la prioridad baja, media y alta.
+// En la columna "cuadrante" se guarda el id; vacío significa "sin clasificar".
+// Los colores de cada cuadrante están en styles.css (clases q-hacer, q-planificar...).
+const CUADRANTES = [
+  { id: 'hacer', nombre: 'Hacer ya', detalle: 'Urgente e importante' },
+  { id: 'planificar', nombre: 'Planificar', detalle: 'Importante, no urgente' },
+  { id: 'delegar', nombre: 'Delegar', detalle: 'Urgente, no importante' },
+  { id: 'eliminar', nombre: 'Eliminar', detalle: 'Ni urgente ni importante' }
+];
 
 // Categorías iniciales. Llevan id fijo para que, si se crean en dos
 // aparatos distintos, no se dupliquen al sincronizar.

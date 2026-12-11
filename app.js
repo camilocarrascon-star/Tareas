@@ -331,6 +331,7 @@ function renderizar() {
       (meta.lastSync ? 'Última sincronización: ' + new Date(meta.lastSync).toLocaleString('es-CL') + '.' : 'Aún no se ha sincronizado.');
   }
   renderizarRapidas();
+  renderizarMatriz();
 }
 
 // ---------- Configuración de sincronización ----------
@@ -543,7 +544,8 @@ function filaRapida(r, indice, total) {
 }
 
 function filaSimple(r, indice, total, esSub) {
-  const fila = crearEl('div', 'fila' + (r.hecho ? ' hecha' : ''));
+  const q = (!esSub && !r.hecho) ? cuadranteValido(r.cuadrante) : '';
+  const fila = crearEl('div', 'fila' + (r.hecho ? ' hecha' : '') + (q ? ' con-q q-' + q : ''));
 
   const casilla = crearEl('button', 'casilla' + (r.hecho ? ' marcada' : ''));
   casilla.type = 'button';
@@ -589,6 +591,7 @@ function filaSimple(r, indice, total, esSub) {
     acciones.appendChild(abajo);
   } else {
     if (!esSub && !r.hecho) {
+      acciones.appendChild(botonCuadrante('Rapidas', r));
       acciones.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
         subtareaDe = subtareaDe === r.id ? null : r.id;
         renderizarRapidas(true);
@@ -662,6 +665,185 @@ function iniciarRapidas() {
     setTimeout(function () { if (renderRapidasPendiente && !hayEntradaActivaRapidas()) renderizarRapidas(true); }, 50);
   });
   renderizarRapidas(true);
+}
+
+// ============================================================
+// Matriz de Eisenhower
+// Cada tarea (rápida o planificada) puede estar en uno de cuatro
+// cuadrantes, o sin clasificar. Las subtareas y las hechas no entran.
+// ============================================================
+let vistaInicio = 'Matriz';
+
+function cuadranteValido(v) {
+  return CUADRANTES.some(function (c) { return c.id === v; }) ? v : '';
+}
+
+function datosCuadrante(id) {
+  return CUADRANTES.find(function (c) { return c.id === id; });
+}
+
+function itemsMatriz() {
+  const items = [];
+  db.Rapidas.forEach(function (r) {
+    if (r.eliminado || r.padreId || r.hecho) return;
+    items.push({ hoja: 'Rapidas', id: r.id, texto: r.texto, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Rápida', fecha: '' });
+  });
+  db.Tareas.forEach(function (r) {
+    if (r.eliminado || r.padreId || r.hecho) return;
+    items.push({ hoja: 'Tareas', id: r.id, texto: r.descripcion, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Planificada', fecha: r.fecha });
+  });
+  return items.sort(function (a, b) { return (a.orden - b.orden) || (a.id < b.id ? -1 : 1); });
+}
+
+function botonItemMatriz(it) {
+  const b = crearEl('button', 'item-matriz');
+  b.type = 'button';
+  b.appendChild(document.createTextNode(it.texto));
+  if (it.hoja === 'Tareas') {
+    b.appendChild(crearEl('small', '', it.fecha ? '  · ' + it.fecha : '  · planificada'));
+  }
+  b.addEventListener('click', function () { abrirClasificador(it.hoja, it.id); });
+  return b;
+}
+
+function renderizarMatriz() {
+  const tablero = document.getElementById('matrizTablero');
+  if (!tablero) return;
+  const items = itemsMatriz();
+  tablero.textContent = '';
+
+  // Ejes: columnas arriba, filas a la izquierda.
+  tablero.appendChild(crearEl('div', ''));
+  tablero.appendChild(crearEl('div', 'eje', 'Urgente'));
+  tablero.appendChild(crearEl('div', 'eje', 'No urgente'));
+
+  const orden = [
+    ['Importante', 'hacer', 'planificar'],
+    ['No importante', 'delegar', 'eliminar']
+  ];
+  orden.forEach(function (fila) {
+    tablero.appendChild(crearEl('div', 'eje eje-vertical', fila[0]));
+    [fila[1], fila[2]].forEach(function (id) {
+      const q = datosCuadrante(id);
+      const mios = items.filter(function (it) { return it.cuadrante === id; });
+      const celda = crearEl('div', 'celda-q q-' + id);
+      const h = crearEl('h3', '', q.nombre);
+      h.appendChild(crearEl('small', '', String(mios.length)));
+      celda.appendChild(h);
+      if (!mios.length) celda.appendChild(crearEl('p', 'celda-vacia', 'Sin tareas'));
+      mios.forEach(function (it) { celda.appendChild(botonItemMatriz(it)); });
+      tablero.appendChild(celda);
+    });
+  });
+
+  const sin = items.filter(function (it) { return !it.cuadrante; });
+  const caja = document.getElementById('matrizSinClasificar');
+  caja.textContent = '';
+  caja.appendChild(crearEl('h3', 'titulo-sin-clasificar', 'Sin clasificar (' + sin.length + ')'));
+  if (!sin.length) {
+    caja.appendChild(crearEl('p', 'texto-suave', items.length ? 'Todas tus tareas tienen cuadrante.' : 'No hay tareas pendientes.'));
+  } else {
+    const lista = crearEl('div', 'lista-sin-clasificar');
+    sin.forEach(function (it) { lista.appendChild(botonItemMatriz(it)); });
+    caja.appendChild(lista);
+  }
+}
+
+// Hoja inferior para elegir el cuadrante de una tarea.
+function cerrarClasificador() {
+  const f = document.getElementById('hojaClasificador');
+  if (f) f.remove();
+  if (recargaPendiente && !hayDialogoAbierto()) recargarSiSePuede();
+}
+
+function clasificar(hoja, id, cuadrante) {
+  const r = buscar(hoja, id);
+  if (r && cuadranteValido(r.cuadrante) !== cuadrante) guardarRegistro(hoja, Object.assign({}, r, { cuadrante: cuadrante }));
+  cerrarClasificador();
+  renderizarRapidas(true);
+  renderizarMatriz();
+}
+
+function abrirClasificador(hoja, id) {
+  const r = buscar(hoja, id);
+  if (!r) return;
+  cerrarClasificador();
+  const actual = cuadranteValido(r.cuadrante);
+
+  const fondo = crearEl('div', 'modal abierto hoja-fondo');
+  fondo.id = 'hojaClasificador';
+  fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrarClasificador(); });
+
+  const caja = crearEl('div', 'hoja-inferior');
+  caja.appendChild(crearEl('div', 'hoja-titulo', r.texto || r.descripcion));
+  caja.appendChild(crearEl('div', 'hoja-sub', '¿En qué cuadrante va esta tarea?'));
+
+  CUADRANTES.forEach(function (c) {
+    const b = crearEl('button', 'opcion-q q-' + c.id + (actual === c.id ? ' elegida' : ''));
+    b.type = 'button';
+    b.appendChild(crearEl('span', 'muestra'));
+    const t = crearEl('span');
+    t.appendChild(crearEl('b', '', c.nombre));
+    t.appendChild(crearEl('small', '', c.detalle));
+    b.appendChild(t);
+    b.addEventListener('click', function () { clasificar(hoja, id, c.id); });
+    caja.appendChild(b);
+  });
+
+  const sin = crearEl('button', 'opcion-q' + (!actual ? ' elegida' : ''));
+  sin.type = 'button';
+  sin.appendChild(crearEl('span', 'muestra'));
+  const ts = crearEl('span');
+  ts.appendChild(crearEl('b', '', 'Sin clasificar'));
+  sin.appendChild(ts);
+  sin.addEventListener('click', function () { clasificar(hoja, id, ''); });
+  caja.appendChild(sin);
+
+  const acc = crearEl('div', 'hoja-acciones');
+  const hecha = crearEl('button', '', 'Marcar como hecha');
+  hecha.type = 'button';
+  hecha.addEventListener('click', function () {
+    guardarRegistro(hoja, Object.assign({}, buscar(hoja, id), { hecho: 1 }));
+    cerrarClasificador();
+    renderizarRapidas(true);
+    renderizarMatriz();
+  });
+  const cerrar = crearEl('button', '', 'Cerrar');
+  cerrar.type = 'button';
+  cerrar.addEventListener('click', cerrarClasificador);
+  acc.appendChild(hecha);
+  acc.appendChild(cerrar);
+  caja.appendChild(acc);
+
+  fondo.appendChild(caja);
+  document.body.appendChild(fondo);
+}
+
+// Botón con el punto de color de la tarea (o punto punteado si no tiene cuadrante).
+function botonCuadrante(hoja, r) {
+  const q = cuadranteValido(r.cuadrante);
+  const b = crearEl('button', 'boton-q' + (q ? ' q-' + q : ''));
+  b.type = 'button';
+  b.setAttribute('aria-label', q ? 'Cuadrante: ' + datosCuadrante(q).nombre + '. Cambiar' : 'Elegir cuadrante');
+  b.appendChild(crearEl('span', 'punto-q' + (q ? ' lleno' : '')));
+  b.addEventListener('click', function () { abrirClasificador(hoja, r.id); });
+  return b;
+}
+
+function mostrarVistaInicio(vista) {
+  vistaInicio = vista;
+  document.getElementById('vistaResumen').style.display = vista === 'Resumen' ? 'block' : 'none';
+  document.getElementById('vistaMatriz').style.display = vista === 'Matriz' ? 'block' : 'none';
+  document.getElementById('pestanaResumen').classList.toggle('activa', vista === 'Resumen');
+  document.getElementById('pestanaMatriz').classList.toggle('activa', vista === 'Matriz');
+  renderizarMatriz();
+}
+
+function iniciarMatriz() {
+  document.querySelectorAll('.pestana').forEach(function (b) {
+    b.addEventListener('click', function () { mostrarVistaInicio(b.getAttribute('data-vista')); });
+  });
+  mostrarVistaInicio(vistaInicio);
 }
 
 // ============================================================
@@ -763,6 +945,7 @@ function iniciar() {
 
   iniciarConfiguracion();
   iniciarRapidas();
+  iniciarMatriz();
 
   window.addEventListener('online', function () { sincronizar(false); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
