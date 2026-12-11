@@ -102,6 +102,7 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 
 /* ---------- Aviso flotante ---------- */
 .aviso-flotante {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   position: fixed; left: 16px; right: 16px; z-index: 40;
   bottom: calc(var(--alto-nav) + env(safe-area-inset-bottom) + 14px);
   background: #1f1b2e; color: #fff; border-radius: 12px; padding: 12px 14px; font-size: 14px; text-align: center;
@@ -127,3 +128,43 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
   display: flex; align-items: center; justify-content: center;
 }
 .nav-central svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+
+.aviso-flotante button {
+  flex: 0 0 auto; border: 0; background: transparent; color: #c4b5fd; font-weight: 700; font-size: 14px; padding: 4px 6px;
+}
+
+/* ---------- Tareas rápidas ---------- */
+.form-agregar { display: flex; gap: 8px; margin-bottom: 10px; }
+.form-agregar input { flex: 1; min-width: 0; padding: 12px; font-size: 16px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
+.boton-agregar { flex: 0 0 auto; border: 0; border-radius: 10px; padding: 0 16px; background: var(--acento); color: #fff; font-size: 15px; font-weight: 600; }
+.barra-lista { display: flex; justify-content: flex-end; margin: 6px 2px; min-height: 28px; }
+.boton-texto { border: 0; background: transparent; color: var(--acento); font-size: 14px; font-weight: 600; padding: 6px 4px; }
+.boton-texto.peligro { color: var(--error); }
+.lista { padding: 6px 12px; }
+.vacio { text-align: center; padding: 14px 0; }
+
+.fila { display: flex; align-items: center; gap: 10px; padding: 8px 0; min-height: 46px; }
+.bloque-tarea + .bloque-tarea { border-top: 1px solid var(--borde); }
+.casilla {
+  flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--acento); background: transparent;
+  color: #fff; font-size: 15px; font-weight: 700; line-height: 1; padding: 0; display: flex; align-items: center; justify-content: center;
+}
+.casilla.marcada { background: var(--acento); }
+.texto-tarea { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fila.hecha .texto-tarea { text-decoration: line-through; color: var(--texto-suave); }
+.acciones { flex: 0 0 auto; display: flex; gap: 2px; }
+.boton-icono {
+  width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--texto-suave); font-size: 18px; padding: 0;
+}
+.boton-icono.peligro { color: var(--error); font-size: 15px; }
+.boton-icono:disabled { opacity: .25; }
+.subtareas { margin: 0 0 6px 36px; padding-left: 10px; border-left: 2px solid var(--acento-suave); }
+.subtareas .fila { min-height: 40px; padding: 4px 0; }
+.subtareas .casilla { width: 22px; height: 22px; font-size: 13px; }
+.subtareas .texto-tarea { font-size: 15px; }
+.campo-edicion { flex: 1; min-width: 0; padding: 8px 10px; font-size: 16px; border: 1px solid var(--acento); border-radius: 8px; background: #fff; }
+.campo-edicion.campo-error { border-color: var(--error); }
+.fila-nueva { padding-right: 0; }
+.boton-mini { flex: 0 0 auto; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 14px; font-weight: 600; background: var(--acento); color: #fff; }
+.boton-mini.suave { background: var(--acento-suave); color: var(--acento); }
+.cabecera-completadas { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--borde); margin-top: 6px; padding-top: 4px; }
