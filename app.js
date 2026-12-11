@@ -331,6 +331,8 @@ function renderizar() {
       (meta.lastSync ? 'Última sincronización: ' + new Date(meta.lastSync).toLocaleString('es-CL') + '.' : 'Aún no se ha sincronizado.');
   }
   renderizarRapidas();
+  renderizarPlanificadas();
+  renderizarCategorias();
   renderizarMatriz();
 }
 
@@ -760,8 +762,7 @@ function clasificar(hoja, id, cuadrante) {
   const r = buscar(hoja, id);
   if (r && cuadranteValido(r.cuadrante) !== cuadrante) guardarRegistro(hoja, Object.assign({}, r, { cuadrante: cuadrante }));
   cerrarClasificador();
-  renderizarRapidas(true);
-  renderizarMatriz();
+  refrescarListas();
 }
 
 function abrirClasificador(hoja, id) {
@@ -805,8 +806,7 @@ function abrirClasificador(hoja, id) {
   hecha.addEventListener('click', function () {
     guardarRegistro(hoja, Object.assign({}, buscar(hoja, id), { hecho: 1 }));
     cerrarClasificador();
-    renderizarRapidas(true);
-    renderizarMatriz();
+    refrescarListas();
   });
   const cerrar = crearEl('button', '', 'Cerrar');
   cerrar.type = 'button';
@@ -844,6 +844,593 @@ function iniciarMatriz() {
     b.addEventListener('click', function () { mostrarVistaInicio(b.getAttribute('data-vista')); });
   });
   mostrarVistaInicio(vistaInicio);
+}
+
+// ============================================================
+// Hojas inferiores (ventanas que suben desde abajo)
+// ============================================================
+function crearHoja(titulo, subtitulo) {
+  cerrarHoja();
+  const fondo = crearEl('div', 'modal abierto hoja-fondo');
+  fondo.id = 'hojaGeneral';
+  fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrarHoja(); });
+  const caja = crearEl('div', 'hoja-inferior');
+  caja.appendChild(crearEl('div', 'hoja-titulo', titulo));
+  if (subtitulo) caja.appendChild(crearEl('div', 'hoja-sub', subtitulo));
+  fondo.appendChild(caja);
+  document.body.appendChild(fondo);
+  return caja;
+}
+
+function cerrarHoja() {
+  const f = document.getElementById('hojaGeneral');
+  if (f) f.remove();
+  if (recargaPendiente && !hayDialogoAbierto()) recargarSiSePuede();
+}
+
+function botonHoja(texto, clase, alPulsar) {
+  const b = crearEl('button', clase, texto);
+  b.type = 'button';
+  b.addEventListener('click', alPulsar);
+  return b;
+}
+
+// Campo de texto para editar sobre la marcha: Enter guarda, Escape cancela.
+function campoEdicion(valor, guardar, cancelar) {
+  const campo = crearEl('input', 'campo-edicion');
+  campo.type = 'text';
+  campo.value = valor;
+  campo.setAttribute('enterkeyhint', 'done');
+  let fin = false;
+  campo.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); campo.blur(); }
+    else if (e.key === 'Escape') { if (!fin) { fin = true; cancelar(); } }
+  });
+  campo.addEventListener('blur', function () { if (fin) return; fin = true; guardar(campo.value); });
+  setTimeout(function () { campo.focus(); campo.select(); }, 0);
+  return campo;
+}
+
+function refrescarListas() {
+  renderizarRapidas(true);
+  renderizarPlanificadas(true);
+  renderizarCategorias(true);
+  renderizarMatriz();
+}
+
+function restaurarRegistros(hoja, copias) {
+  copias.forEach(function (c) {
+    const actual = buscar(hoja, c.id);
+    if (actual) guardarRegistro(hoja, Object.assign({}, actual, { eliminado: 0 }));
+  });
+  refrescarListas();
+}
+
+// ============================================================
+// Fechas (siempre en hora local, al mediodía para evitar líos de horario de verano)
+// ============================================================
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+function pad2(n) { return String(n).padStart(2, '0'); }
+function aISO(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function hoyISO() { return aISO(new Date()); }
+function sumarDias(iso, n) {
+  const p = iso.split('-').map(Number);
+  return aISO(new Date(p[0], p[1] - 1, p[2] + n, 12));
+}
+function fechaValida(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+function textoFecha(iso) {
+  if (!fechaValida(iso)) return 'Sin fecha';
+  const hoy = hoyISO();
+  if (iso === hoy) return 'Hoy';
+  if (iso === sumarDias(hoy, 1)) return 'Mañana';
+  if (iso === sumarDias(hoy, -1)) return 'Ayer';
+  const p = iso.split('-').map(Number);
+  return p[2] + ' ' + MESES_CORTOS[p[1] - 1] + (p[0] !== new Date().getFullYear() ? ' ' + p[0] : '');
+}
+
+// ============================================================
+// Categorías
+// ============================================================
+function categoriasVivas() { return db.CategoriasTareas.filter(function (c) { return !c.eliminado; }).sort(porOrden); }
+function nombreCategoria(id) {
+  if (!id) return '';
+  const c = db.CategoriasTareas.find(function (x) { return x.id === id && !x.eliminado; });
+  return c ? c.nombre : '';
+}
+
+function hayEntradaActivaEn(idContenedor) {
+  const cont = document.getElementById(idContenedor);
+  const a = document.activeElement;
+  return !!(cont && a && a.tagName === 'INPUT' && cont.contains(a));
+}
+
+let renderCategoriasPendiente = false;
+function renderizarCategorias(forzar) {
+  const cont = document.getElementById('listaCategorias');
+  if (!cont) return;
+  if (!forzar && hayEntradaActivaEn('listaCategorias')) { renderCategoriasPendiente = true; return; }
+  renderCategoriasPendiente = false;
+  cont.textContent = '';
+  const lista = categoriasVivas();
+  if (!lista.length) cont.appendChild(crearEl('p', 'texto-suave vacio', 'No hay categorías.'));
+  lista.forEach(function (c, i) {
+    const fila = crearEl('div', 'fila');
+    if (editandoCategoriaId === c.id) {
+      fila.appendChild(campoEdicion(c.nombre,
+        function (v) { guardarNombreCategoria(c.id, v); },
+        function () { editandoCategoriaId = null; renderizarCategorias(true); }));
+    } else {
+      const t = crearEl('span', 'texto-tarea', c.nombre);
+      t.addEventListener('click', function () { editandoCategoriaId = c.id; renderizarCategorias(true); });
+      fila.appendChild(t);
+    }
+    const acc = crearEl('div', 'acciones');
+    const sube = botonIcono('', 'Subir', '▲', function () { moverCategoria(c.id, -1); });
+    const baja = botonIcono('', 'Bajar', '▼', function () { moverCategoria(c.id, 1); });
+    if (i === 0) sube.disabled = true;
+    if (i === lista.length - 1) baja.disabled = true;
+    acc.appendChild(sube); acc.appendChild(baja);
+    acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarCategoria(c.id); }));
+    fila.appendChild(acc);
+    cont.appendChild(fila);
+  });
+}
+
+let editandoCategoriaId = null;
+
+function existeCategoria(nombre, exceptoId) {
+  const n = nombre.trim().toLowerCase();
+  return categoriasVivas().some(function (c) { return c.id !== exceptoId && c.nombre.trim().toLowerCase() === n; });
+}
+
+function guardarNombreCategoria(id, valor) {
+  const c = buscar('CategoriasTareas', id);
+  const nombre = String(valor || '').trim();
+  editandoCategoriaId = null;
+  if (c && nombre && nombre !== c.nombre) {
+    if (existeCategoria(nombre, id)) mostrarAvisoFlotante('Ya existe una categoría con ese nombre. No se cambió.');
+    else guardarRegistro('CategoriasTareas', Object.assign({}, c, { nombre: nombre }));
+  } else if (c && !nombre) mostrarAvisoFlotante('El nombre no puede quedar vacío. Se dejó el anterior.');
+  refrescarListas();
+}
+
+function moverCategoria(id, dir) {
+  const lista = categoriasVivas();
+  const i = lista.findIndex(function (c) { return c.id === id; });
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= lista.length) return;
+  const t = lista[i]; lista[i] = lista[j]; lista[j] = t;
+  lista.forEach(function (c, k) {
+    if (c.orden !== k + 1) guardarRegistro('CategoriasTareas', Object.assign({}, c, { orden: k + 1 }));
+  });
+  refrescarListas();
+}
+
+function borrarCategoria(id) {
+  const c = buscar('CategoriasTareas', id);
+  if (!c) return;
+  const usadas = planPrincipales().filter(function (t) { return t.categoriaId === id; }).length;
+  const copia = Object.assign({}, c);
+  borrarRegistro('CategoriasTareas', id);
+  if (filtros.categoria === id) filtros.categoria = '';
+  refrescarListas();
+  mostrarAvisoFlotante('Categoría borrada' + (usadas ? ' (' + usadas + ' tarea(s) quedan sin categoría)' : ''), 'Deshacer', function () { restaurarRegistros('CategoriasTareas', [copia]); });
+}
+
+function iniciarCategorias() {
+  const form = document.getElementById('formCategoria');
+  const campo = document.getElementById('campoCategoria');
+  const aviso = document.getElementById('avisoCategoria');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const nombre = campo.value.trim();
+    let error = '';
+    if (!nombre) error = 'Escribe el nombre de la categoría.';
+    else if (existeCategoria(nombre, '')) error = 'Ya existe una categoría con ese nombre.';
+    if (error) {
+      aviso.textContent = error; aviso.style.display = 'block'; campo.classList.add('campo-error'); campo.focus();
+      return;
+    }
+    aviso.style.display = 'none'; campo.classList.remove('campo-error');
+    const orden = categoriasVivas().reduce(function (m, c) { return Math.max(m, c.orden); }, 0) + 1;
+    guardarRegistro('CategoriasTareas', { id: nuevoId('cat'), nombre: nombre, orden: orden, eliminado: 0 });
+    campo.value = '';
+    refrescarListas();
+  });
+  campo.addEventListener('input', function () { aviso.style.display = 'none'; campo.classList.remove('campo-error'); });
+  document.addEventListener('focusout', function () {
+    setTimeout(function () { if (renderCategoriasPendiente && !hayEntradaActivaEn('listaCategorias')) renderizarCategorias(true); }, 50);
+  });
+  renderizarCategorias(true);
+}
+
+// ============================================================
+// Tareas planificadas
+// ============================================================
+let filtros = { categoria: '', cuadrante: '', estado: 'pendientes', fecha: '' };
+let panelFiltrosAbierto = false;
+let editandoPlanId = null;
+let subtareaPlanDe = null;
+let renderPlanPendiente = false;
+
+function planPrincipales() { return db.Tareas.filter(function (r) { return !r.eliminado && !r.padreId; }); }
+function subtareasPlan(id) { return db.Tareas.filter(function (r) { return !r.eliminado && r.padreId === id; }).sort(porOrden); }
+
+function porFecha(a, b) {
+  const fa = a.fecha || '9999-99-99', fb = b.fecha || '9999-99-99';
+  if (fa !== fb) return fa < fb ? -1 : 1;
+  return porOrden(a, b);
+}
+
+function pasaFiltros(r) {
+  if (filtros.estado === 'pendientes' && r.hecho) return false;
+  if (filtros.estado === 'hechas' && !r.hecho) return false;
+  if (filtros.categoria) {
+    const tiene = !!nombreCategoria(r.categoriaId);
+    if (filtros.categoria === '__sin') { if (tiene) return false; }
+    else if (r.categoriaId !== filtros.categoria) return false;
+  }
+  if (filtros.cuadrante) {
+    const q = cuadranteValido(r.cuadrante);
+    if (filtros.cuadrante === '__sin') { if (q) return false; }
+    else if (q !== filtros.cuadrante) return false;
+  }
+  if (filtros.fecha) {
+    const hoy = hoyISO(), f = fechaValida(r.fecha) ? r.fecha : '';
+    if (filtros.fecha === 'sin' && f) return false;
+    if (filtros.fecha === 'atrasadas' && !(f && f < hoy && !r.hecho)) return false;
+    if (filtros.fecha === 'hoy' && f !== hoy) return false;
+    if (filtros.fecha === 'semana' && !(f && f >= hoy && f <= sumarDias(hoy, 7))) return false;
+  }
+  return true;
+}
+
+function filtrosActivos() {
+  let n = 0;
+  if (filtros.categoria) n++;
+  if (filtros.cuadrante) n++;
+  if (filtros.fecha) n++;
+  if (filtros.estado !== 'pendientes') n++;
+  return n;
+}
+
+function agregarPlanificada(d) {
+  const orden = planPrincipales().reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
+  return guardarRegistro('Tareas', {
+    id: nuevoId('tar'), descripcion: d.descripcion, categoriaId: d.categoriaId || '', fecha: d.fecha || '',
+    hecho: 0, orden: orden, padreId: '', eliminado: 0, cuadrante: d.cuadrante || ''
+  });
+}
+
+function agregarSubtareaPlan(texto, padreId) {
+  texto = String(texto || '').trim();
+  if (!texto) return false;
+  const orden = subtareasPlan(padreId).reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
+  guardarRegistro('Tareas', { id: nuevoId('tar'), descripcion: texto, categoriaId: '', fecha: '', hecho: 0, orden: orden, padreId: padreId, eliminado: 0, cuadrante: '' });
+  return true;
+}
+
+function cambiarCampoPlan(id, cambios) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  guardarRegistro('Tareas', Object.assign({}, r, cambios));
+  refrescarListas();
+}
+
+function alternarHechoPlan(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const marcar = r.hecho ? 0 : 1;
+  cambiarCampoPlan(id, { hecho: marcar });
+  if (marcar && !r.padreId && filtros.estado === 'pendientes') {
+    mostrarAvisoFlotante('Tarea completada', 'Deshacer', function () { cambiarCampoPlan(id, { hecho: 0 }); });
+  }
+}
+
+function guardarDescripcionPlan(id, valor) {
+  const r = buscar('Tareas', id);
+  const texto = String(valor || '').trim();
+  editandoPlanId = null;
+  if (r && texto && texto !== r.descripcion) guardarRegistro('Tareas', Object.assign({}, r, { descripcion: texto }));
+  else if (r && !texto) mostrarAvisoFlotante('La descripción no puede quedar vacía. Se dejó la anterior.');
+  refrescarListas();
+}
+
+function borrarPlan(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const afectadas = [r].concat(r.padreId ? [] : subtareasPlan(id));
+  const copias = afectadas.map(function (x) { return Object.assign({}, x); });
+  afectadas.forEach(function (x) { borrarRegistro('Tareas', x.id); });
+  refrescarListas();
+  mostrarAvisoFlotante('Tarea borrada', 'Deshacer', function () { restaurarRegistros('Tareas', copias); });
+}
+
+// ---------- Selectores en hojas inferiores ----------
+function abrirSelectorCategoria(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const caja = crearHoja('Categoría', r.descripcion);
+  const actual = nombreCategoria(r.categoriaId) ? r.categoriaId : '';
+  const opciones = categoriasVivas().map(function (c) { return { id: c.id, nombre: c.nombre }; });
+  opciones.push({ id: '', nombre: 'Sin categoría' });
+  opciones.forEach(function (o) {
+    const b = crearEl('button', 'opcion-q' + (o.id === actual ? ' elegida' : ''));
+    b.type = 'button';
+    b.appendChild(crearEl('b', '', o.nombre));
+    b.addEventListener('click', function () { cerrarHoja(); cambiarCampoPlan(id, { categoriaId: o.id }); });
+    caja.appendChild(b);
+  });
+  const acc = crearEl('div', 'hoja-acciones');
+  acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
+  caja.appendChild(acc);
+}
+
+function abrirSelectorFecha(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const caja = crearHoja('Fecha', r.descripcion);
+  const campo = crearEl('input');
+  campo.type = 'date';
+  campo.value = fechaValida(r.fecha) ? r.fecha : '';
+  caja.appendChild(campo);
+  const accesos = crearEl('div', 'accesos-fecha');
+  accesos.appendChild(botonHoja('Hoy', '', function () { campo.value = hoyISO(); }));
+  accesos.appendChild(botonHoja('Mañana', '', function () { campo.value = sumarDias(hoyISO(), 1); }));
+  accesos.appendChild(botonHoja('En 7 días', '', function () { campo.value = sumarDias(hoyISO(), 7); }));
+  caja.appendChild(accesos);
+  const guardar = botonHoja('Guardar fecha', 'boton-principal', function () {
+    cerrarHoja();
+    cambiarCampoPlan(id, { fecha: fechaValida(campo.value) ? campo.value : '' });
+  });
+  caja.appendChild(guardar);
+  const acc = crearEl('div', 'hoja-acciones');
+  acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, { fecha: '' }); }));
+  acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
+  caja.appendChild(acc);
+}
+
+// ---------- Formulario de nueva tarea planificada ----------
+function abrirNuevaPlanificada() {
+  const caja = crearHoja('Nueva tarea planificada');
+  const f = crearEl('form');
+  f.noValidate = true;
+
+  const l1 = crearEl('label', '', 'Descripción');
+  const desc = crearEl('input'); desc.type = 'text'; desc.placeholder = 'Qué hay que hacer'; desc.setAttribute('enterkeyhint', 'done');
+  const l2 = crearEl('label', '', 'Categoría');
+  const cat = crearEl('select');
+  const optSin = crearEl('option', '', 'Sin categoría'); optSin.value = ''; cat.appendChild(optSin);
+  categoriasVivas().forEach(function (c) { const o = crearEl('option', '', c.nombre); o.value = c.id; cat.appendChild(o); });
+  if (filtros.categoria && filtros.categoria !== '__sin') cat.value = filtros.categoria;
+  const l3 = crearEl('label', '', 'Cuadrante (urgente / importante)');
+  const cua = crearEl('select');
+  const oq = crearEl('option', '', 'Sin clasificar'); oq.value = ''; cua.appendChild(oq);
+  CUADRANTES.forEach(function (q) { const o = crearEl('option', '', q.nombre + ' (' + q.detalle.toLowerCase() + ')'); o.value = q.id; cua.appendChild(o); });
+  const l4 = crearEl('label', '', 'Fecha (opcional)');
+  const fecha = crearEl('input'); fecha.type = 'date';
+
+  const aviso = crearEl('div', 'aviso-formulario');
+  aviso.style.display = 'none';
+  const guardar = crearEl('button', 'boton-principal', 'Guardar tarea');
+  guardar.type = 'submit';
+
+  [l1, desc, l2, cat, l3, cua, l4, fecha, aviso, guardar].forEach(function (x) { f.appendChild(x); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const d = desc.value.trim();
+    if (!d) {
+      aviso.textContent = 'Falta la descripción de la tarea.';
+      aviso.style.display = 'block';
+      desc.classList.add('campo-error');
+      desc.focus();
+      return;
+    }
+    const nueva = agregarPlanificada({ descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaValida(fecha.value) ? fecha.value : '' });
+    cerrarHoja();
+    refrescarListas();
+    mostrarAvisoFlotante(pasaFiltros(nueva) ? 'Tarea creada' : 'Tarea creada, pero un filtro activo la oculta.');
+  });
+  desc.addEventListener('input', function () { aviso.style.display = 'none'; desc.classList.remove('campo-error'); });
+  caja.appendChild(f);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cancelar', '', cerrarHoja));
+  setTimeout(function () { desc.focus(); }, 50);
+}
+
+// ---------- Lista de tarjetas ----------
+function hayEntradaActivaPlan() { return hayEntradaActivaEn('listaPlanificadas'); }
+
+function renderizarPlanificadas(forzar) {
+  const cont = document.getElementById('listaPlanificadas');
+  if (!cont) return;
+  if (!forzar && hayEntradaActivaPlan()) { renderPlanPendiente = true; return; }
+  renderPlanPendiente = false;
+
+  const bf = document.getElementById('botonFiltro');
+  const n = filtrosActivos();
+  bf.textContent = n ? 'Filtros (' + n + ')' : 'Filtros';
+  bf.classList.toggle('activo', n > 0);
+  construirPanelFiltros();
+
+  cont.textContent = '';
+  const lista = planPrincipales().filter(pasaFiltros).sort(porFecha);
+  if (!lista.length) {
+    cont.appendChild(crearEl('p', 'texto-suave vacio', n ? 'No hay tareas con estos filtros.' : 'Aún no hay tareas planificadas. Aprieta "Nueva" para crear una.'));
+    return;
+  }
+  lista.forEach(function (r) { cont.appendChild(tarjetaPlan(r)); });
+}
+
+function tarjetaPlan(r) {
+  const q = cuadranteValido(r.cuadrante);
+  const t = crearEl('div', 'tarjeta tarea-plan' + (r.hecho ? ' hecha' : '') + (q && !r.hecho ? ' con-qt q-' + q : ''));
+
+  // 1) Descripción
+  const fila = crearEl('div', 'fila');
+  fila.appendChild(casillaPlan(r));
+  if (editandoPlanId === r.id) {
+    fila.appendChild(campoEdicion(r.descripcion,
+      function (v) { guardarDescripcionPlan(r.id, v); },
+      function () { editandoPlanId = null; renderizarPlanificadas(true); }));
+  } else {
+    const txt = crearEl('span', 'texto-tarea', r.descripcion);
+    txt.addEventListener('click', function () { editandoPlanId = r.id; renderizarPlanificadas(true); });
+    fila.appendChild(txt);
+  }
+  const acc = crearEl('div', 'acciones');
+  if (!r.hecho) acc.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+    subtareaPlanDe = subtareaPlanDe === r.id ? null : r.id;
+    renderizarPlanificadas(true);
+  }));
+  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarPlan(r.id); }));
+  fila.appendChild(acc);
+  t.appendChild(fila);
+
+  // 2) Categoría (más pequeña), 3) cuadrante con su color, y la fecha
+  const chips = crearEl('div', 'chips');
+  const nomCat = nombreCategoria(r.categoriaId);
+  const cCat = crearEl('button', 'chip chip-cat' + (nomCat ? '' : ' vacio'), nomCat || 'Sin categoría');
+  cCat.type = 'button';
+  cCat.addEventListener('click', function () { abrirSelectorCategoria(r.id); });
+  chips.appendChild(cCat);
+
+  const cQ = crearEl('button', 'chip chip-q' + (q ? ' q-' + q : ' vacio'));
+  cQ.type = 'button';
+  if (q) cQ.appendChild(crearEl('span', 'punto-mini'));
+  cQ.appendChild(document.createTextNode(q ? datosCuadrante(q).nombre : 'Sin cuadrante'));
+  cQ.addEventListener('click', function () { abrirClasificador('Tareas', r.id); });
+  chips.appendChild(cQ);
+
+  const f = fechaValida(r.fecha) ? r.fecha : '';
+  const hoy = hoyISO();
+  const claseF = !f ? ' vacio' : (!r.hecho && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''));
+  const cF = crearEl('button', 'chip chip-fecha' + claseF, f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f));
+  cF.type = 'button';
+  cF.addEventListener('click', function () { abrirSelectorFecha(r.id); });
+  chips.appendChild(cF);
+  t.appendChild(chips);
+
+  // Subtareas
+  const subs = subtareasPlan(r.id);
+  if (subs.length || subtareaPlanDe === r.id) {
+    const cont = crearEl('div', 'subtareas');
+    subs.forEach(function (s) { cont.appendChild(filaSubtareaPlan(s)); });
+    if (subtareaPlanDe === r.id) cont.appendChild(formularioSubtareaPlan(r.id));
+    t.appendChild(cont);
+  }
+  return t;
+}
+
+function casillaPlan(r) {
+  const c = crearEl('button', 'casilla' + (r.hecho ? ' marcada' : ''));
+  c.type = 'button';
+  c.setAttribute('role', 'checkbox');
+  c.setAttribute('aria-checked', r.hecho ? 'true' : 'false');
+  c.setAttribute('aria-label', r.hecho ? 'Marcar como pendiente' : 'Marcar como hecha');
+  if (r.hecho) c.textContent = '✓';
+  c.addEventListener('click', function () { alternarHechoPlan(r.id); });
+  return c;
+}
+
+function filaSubtareaPlan(s) {
+  const fila = crearEl('div', 'fila' + (s.hecho ? ' hecha' : ''));
+  fila.appendChild(casillaPlan(s));
+  if (editandoPlanId === s.id) {
+    fila.appendChild(campoEdicion(s.descripcion,
+      function (v) { guardarDescripcionPlan(s.id, v); },
+      function () { editandoPlanId = null; renderizarPlanificadas(true); }));
+  } else {
+    const txt = crearEl('span', 'texto-tarea', s.descripcion);
+    txt.addEventListener('click', function () { editandoPlanId = s.id; renderizarPlanificadas(true); });
+    fila.appendChild(txt);
+  }
+  const acc = crearEl('div', 'acciones');
+  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarPlan(s.id); }));
+  fila.appendChild(acc);
+  return fila;
+}
+
+function formularioSubtareaPlan(padreId) {
+  const f = crearEl('form', 'fila fila-nueva');
+  f.noValidate = true;
+  const campo = crearEl('input', 'campo-edicion');
+  campo.type = 'text'; campo.placeholder = 'Nueva subtarea'; campo.setAttribute('enterkeyhint', 'done');
+  const agregar = crearEl('button', 'boton-mini', 'Agregar'); agregar.type = 'submit';
+  const cerrar = crearEl('button', 'boton-mini suave', 'Cerrar'); cerrar.type = 'button';
+  cerrar.addEventListener('click', function () { subtareaPlanDe = null; renderizarPlanificadas(true); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (agregarSubtareaPlan(campo.value, padreId)) renderizarPlanificadas(true);
+    else { campo.classList.add('campo-error'); campo.placeholder = 'Escribe la subtarea'; }
+  });
+  campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaPlanDe = null; renderizarPlanificadas(true); } });
+  f.appendChild(campo); f.appendChild(agregar); f.appendChild(cerrar);
+  setTimeout(function () { campo.focus(); }, 0);
+  return f;
+}
+
+// ---------- Filtros (ocultos hasta apretar el botón) ----------
+function selectFiltro(etiqueta, clave, opciones) {
+  const caja = crearEl('div');
+  caja.appendChild(crearEl('label', '', etiqueta));
+  const s = crearEl('select');
+  opciones.forEach(function (o) {
+    const op = crearEl('option', '', o[1]);
+    op.value = o[0];
+    s.appendChild(op);
+  });
+  s.value = filtros[clave];
+  s.addEventListener('change', function () { filtros[clave] = s.value; renderizarPlanificadas(true); });
+  caja.appendChild(s);
+  return caja;
+}
+
+function construirPanelFiltros() {
+  const p = document.getElementById('panelFiltros');
+  p.style.display = panelFiltrosAbierto ? 'block' : 'none';
+  if (!panelFiltrosAbierto) return;
+  if (document.activeElement && document.activeElement.tagName === 'SELECT' && p.contains(document.activeElement)) return;
+  p.textContent = '';
+  const cats = [['', 'Todas'], ['__sin', 'Sin categoría']].concat(categoriasVivas().map(function (c) { return [c.id, c.nombre]; }));
+  p.appendChild(selectFiltro('Categoría', 'categoria', cats));
+  p.appendChild(selectFiltro('Cuadrante', 'cuadrante', [['', 'Todos']].concat(CUADRANTES.map(function (q) { return [q.id, q.nombre]; })).concat([['__sin', 'Sin clasificar']])));
+  p.appendChild(selectFiltro('Estado', 'estado', [['pendientes', 'Pendientes'], ['hechas', 'Hechas'], ['todas', 'Todas']]));
+  p.appendChild(selectFiltro('Fecha', 'fecha', [['', 'Todas'], ['atrasadas', 'Atrasadas'], ['hoy', 'Hoy'], ['semana', 'Próximos 7 días'], ['sin', 'Sin fecha']]));
+  p.appendChild(botonHoja('Limpiar filtros', 'boton-secundario', function () {
+    filtros = { categoria: '', cuadrante: '', estado: 'pendientes', fecha: '' };
+    renderizarPlanificadas(true);
+  }));
+}
+
+function iniciarPlanificadas() {
+  document.getElementById('botonFiltro').addEventListener('click', function () {
+    panelFiltrosAbierto = !panelFiltrosAbierto;
+    renderizarPlanificadas(true);
+  });
+  document.getElementById('botonNuevaPlanificada').addEventListener('click', abrirNuevaPlanificada);
+  document.addEventListener('focusout', function () {
+    setTimeout(function () { if (renderPlanPendiente && !hayEntradaActivaPlan()) renderizarPlanificadas(true); }, 50);
+  });
+  renderizarPlanificadas(true);
+}
+
+// Botón central +: según la pantalla, agrega directo o pregunta qué agregar.
+function accionCentral() {
+  if (pantallaActual === 'Planificadas') { abrirNuevaPlanificada(); return; }
+  if (pantallaActual === 'Rapidas') { document.getElementById('campoRapida').focus(); return; }
+  const caja = crearHoja('¿Qué quieres agregar?');
+  const a = crearEl('button', 'opcion-q');
+  a.type = 'button';
+  const ta = crearEl('span'); ta.appendChild(crearEl('b', '', 'Tarea rápida')); ta.appendChild(crearEl('small', '', 'Solo el texto, como una lista'));
+  a.appendChild(ta);
+  a.addEventListener('click', function () { cerrarHoja(); irA('Rapidas'); document.getElementById('campoRapida').focus(); });
+  const b = crearEl('button', 'opcion-q');
+  b.type = 'button';
+  const tb = crearEl('span'); tb.appendChild(crearEl('b', '', 'Tarea planificada')); tb.appendChild(crearEl('small', '', 'Con categoría, cuadrante y fecha'));
+  b.appendChild(tb);
+  b.addEventListener('click', function () { cerrarHoja(); irA('Planificadas'); abrirNuevaPlanificada(); });
+  caja.appendChild(a); caja.appendChild(b);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
 }
 
 // ============================================================
@@ -930,11 +1517,7 @@ function iniciar() {
   document.querySelectorAll('.nav-item').forEach(function (b) {
     b.addEventListener('click', function () { irA(b.getAttribute('data-pantalla')); });
   });
-  document.getElementById('botonAgregar').addEventListener('click', function () {
-    // Por ahora agrega una tarea rápida. Cuando exista Planificadas, ofrecerá elegir.
-    irA('Rapidas');
-    document.getElementById('campoRapida').focus();
-  });
+  document.getElementById('botonAgregar').addEventListener('click', accionCentral);
   document.getElementById('botonCampana').addEventListener('click', function () {
     mostrarAvisoFlotante('Las alertas se activan junto con la pantalla de Inicio.');
   });
@@ -946,6 +1529,8 @@ function iniciar() {
   iniciarConfiguracion();
   iniciarRapidas();
   iniciarMatriz();
+  iniciarPlanificadas();
+  iniciarCategorias();
 
   window.addEventListener('online', function () { sincronizar(false); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
