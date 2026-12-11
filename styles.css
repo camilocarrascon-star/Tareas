@@ -92,7 +92,7 @@ body {
 
 /* ---------- Formularios ---------- */
 label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
-input[type=url], input[type=password], input[type=text] {
+input[type=url], input[type=password], input[type=text], input[type=date], select {
   width: 100%; padding: 12px; font-size: 16px; border: 1px solid var(--borde); border-radius: 10px; background: #fff;
 }
 input:focus { outline: 2px solid var(--cyan); outline-offset: 0; border-color: var(--acento); }
@@ -235,3 +235,36 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .opcion-q.elegida { border-color: var(--acento); background: var(--acento-suave); }
 .hoja-acciones { display: flex; gap: 8px; margin-top: 4px; }
 .hoja-acciones button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 600; background: var(--acento-suave); color: var(--acento); }
+
+/* ---------- Tareas planificadas ---------- */
+.barra-planificadas { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.boton-filtro { border: 0; border-radius: 10px; padding: 10px 14px; background: var(--acento-suave); color: var(--acento); font-size: 15px; font-weight: 600; }
+.boton-filtro.activo { background: var(--negro); color: var(--cyan); }
+.panel-filtros { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 14px 14px; margin-bottom: 12px; }
+.panel-filtros select { width: 100%; padding: 11px; font-size: 16px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
+
+.tarea-plan { padding: 10px 12px; margin-bottom: 10px; border-left: 5px solid var(--borde); }
+.tarea-plan.con-qt { border-left-color: var(--q); }
+.tarea-plan.hecha .texto-tarea { text-decoration: line-through; color: var(--texto-suave); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 2px 36px; }
+.chip {
+  border: 1px solid var(--borde); border-radius: 999px; background: #fff; color: var(--texto); font-size: 12px;
+  padding: 4px 10px; display: inline-flex; align-items: center; gap: 6px;
+}
+.chip.vacio { color: var(--texto-suave); border-style: dashed; }
+.chip-q .punto-mini { width: 9px; height: 9px; border-radius: 50%; background: var(--q); }
+.chip-fecha.atrasada { background: var(--error-fondo); border-color: var(--error); color: #7f1d1d; font-weight: 700; }
+.chip-fecha.hoy { background: var(--acento-suave); border-color: var(--acento); color: var(--acento); font-weight: 700; }
+.tarea-plan .subtareas { margin-left: 36px; }
+
+.opcion-q .muestra:only-child { margin: 0; }
+.campo-hoja { margin-bottom: 4px; }
+.accesos-fecha { display: flex; gap: 8px; margin: 10px 0 4px; }
+.accesos-fecha button { flex: 1; border: 0; border-radius: 10px; padding: 10px; background: var(--acento-suave); color: var(--acento); font-weight: 600; font-size: 14px; }
+.hoja-inferior .boton-principal { margin-top: 12px; }
+
+/* Categorías en Más */
+#listaCategorias .fila { border-top: 1px solid var(--borde); }
+#listaCategorias .fila:first-child { border-top: 0; }
+.barra-planificadas .boton-agregar { padding: 10px 20px; font-size: 15px; }
+.tarea-plan .subtareas { margin-top: 6px; }
