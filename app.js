@@ -289,12 +289,23 @@ function irA(nombre) {
 }
 
 let temporizadorAviso = null;
-function mostrarAvisoFlotante(texto) {
+// Aviso que se va solo a los 5 s. Puede llevar un botón de acción (por ejemplo, Deshacer).
+function mostrarAvisoFlotante(texto, textoAccion, accion) {
   const el = document.getElementById('avisoFlotante');
-  el.textContent = texto;
-  el.style.display = 'block';
+  el.textContent = '';
+  const span = document.createElement('span');
+  span.textContent = texto;
+  el.appendChild(span);
+  if (textoAccion && accion) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = textoAccion;
+    b.addEventListener('click', function () { el.style.display = 'none'; accion(); });
+    el.appendChild(b);
+  }
+  el.style.display = 'flex';
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(function () { el.style.display = 'none'; }, 5000);
+  temporizadorAviso = setTimeout(function () { el.style.display = 'none'; }, textoAccion ? 8000 : 5000);
 }
 
 function renderizar() {
@@ -319,6 +330,7 @@ function renderizar() {
     d.textContent = (pend ? pend + ' cambio(s) por enviar. ' : 'Nada por enviar. ') +
       (meta.lastSync ? 'Última sincronización: ' + new Date(meta.lastSync).toLocaleString('es-CL') + '.' : 'Aún no se ha sincronizado.');
   }
+  renderizarRapidas();
 }
 
 // ---------- Configuración de sincronización ----------
@@ -363,16 +375,293 @@ function iniciarConfiguracion() {
   });
 
   document.getElementById('botonSincronizarAhora').addEventListener('click', function () { sincronizar(false); });
+}
 
-  document.getElementById('botonPrueba').addEventListener('click', function () {
-    guardarRegistro('Rapidas', {
-      id: nuevoId('rap'),
-      texto: 'Tarea de prueba ' + horaCorta(new Date()),
-      hecho: 0, orden: 0, padreId: '', eliminado: 0
-    });
-    renderizar();
-    mostrarAvisoFlotante('Tarea de prueba creada. Debería aparecer en el Sheet en unos segundos.');
+// ============================================================
+// Tareas rápidas
+// Lista simple tipo Google Tasks, con subtareas de un solo nivel.
+// ============================================================
+let modoOrden = false;           // muestra las flechas para reordenar
+let completadasAbiertas = false; // sección "Completadas" desplegada
+let editandoId = null;           // tarea que se está editando
+let subtareaDe = null;           // tarea que tiene abierto el campo de nueva subtarea
+
+function crearEl(etiqueta, clase, texto) {
+  const e = document.createElement(etiqueta);
+  if (clase) e.className = clase;
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+
+function porOrden(a, b) { return (a.orden - b.orden) || (a.id < b.id ? -1 : 1); }
+function rapidasVivas() { return db.Rapidas.filter(function (r) { return !r.eliminado; }); }
+function principalesRapidas() { return rapidasVivas().filter(function (r) { return !r.padreId; }); }
+function subtareasRapidas(id) { return rapidasVivas().filter(function (r) { return r.padreId === id; }).sort(porOrden); }
+
+function agregarRapida(texto, padreId) {
+  texto = String(texto || '').trim();
+  if (!texto) return false;
+  const hermanos = rapidasVivas().filter(function (r) { return (r.padreId || '') === (padreId || ''); });
+  const orden = hermanos.reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
+  guardarRegistro('Rapidas', { id: nuevoId('rap'), texto: texto, hecho: 0, orden: orden, padreId: padreId || '', eliminado: 0 });
+  return true;
+}
+
+function alternarHecho(id) {
+  const r = buscar('Rapidas', id);
+  if (!r) return;
+  guardarRegistro('Rapidas', Object.assign({}, r, { hecho: r.hecho ? 0 : 1 }));
+  renderizarRapidas(true);
+}
+
+function guardarEdicionRapida(id, texto) {
+  const r = buscar('Rapidas', id);
+  texto = String(texto || '').trim();
+  editandoId = null;
+  if (r && texto && texto !== r.texto) guardarRegistro('Rapidas', Object.assign({}, r, { texto: texto }));
+  else if (r && !texto) mostrarAvisoFlotante('La tarea no puede quedar vacía. Se dejó el texto anterior.');
+  renderizarRapidas(true);
+}
+
+// Borra una tarea (y sus subtareas) con opción de deshacer.
+function borrarRapida(id) {
+  const r = buscar('Rapidas', id);
+  if (!r) return;
+  const afectadas = [r].concat(r.padreId ? [] : subtareasRapidas(id));
+  const copias = afectadas.map(function (x) { return Object.assign({}, x); });
+  afectadas.forEach(function (x) { borrarRegistro('Rapidas', x.id); });
+  renderizarRapidas(true);
+  mostrarAvisoFlotante('Tarea borrada', 'Deshacer', function () { restaurarRapidas(copias); });
+}
+
+function restaurarRapidas(copias) {
+  copias.forEach(function (c) {
+    const actual = buscar('Rapidas', c.id);
+    if (actual) guardarRegistro('Rapidas', Object.assign({}, actual, { eliminado: 0 }));
   });
+  renderizarRapidas(true);
+}
+
+function limpiarCompletadas() {
+  const hechas = rapidasVivas().filter(function (r) { return r.hecho; });
+  // Una subtarea no hecha de una tarea hecha también se va con su tarea.
+  const ids = {};
+  hechas.forEach(function (r) { ids[r.id] = true; if (!r.padreId) subtareasRapidas(r.id).forEach(function (s) { ids[s.id] = true; }); });
+  const lista = Object.keys(ids).map(function (k) { return buscar('Rapidas', k); });
+  if (!lista.length) return;
+  const copias = lista.map(function (x) { return Object.assign({}, x); });
+  lista.forEach(function (x) { borrarRegistro('Rapidas', x.id); });
+  renderizarRapidas(true);
+  mostrarAvisoFlotante('Se limpiaron ' + hechas.length + ' completada(s)', 'Deshacer', function () { restaurarRapidas(copias); });
+}
+
+// Sube o baja una tarea dentro de su grupo de hermanas.
+function moverRapida(id, direccion) {
+  const r = buscar('Rapidas', id);
+  if (!r) return;
+  const grupo = r.padreId
+    ? subtareasRapidas(r.padreId)
+    : principalesRapidas().filter(function (x) { return !!x.hecho === !!r.hecho; }).sort(porOrden);
+  const i = grupo.findIndex(function (x) { return x.id === id; });
+  const j = i + direccion;
+  if (i < 0 || j < 0 || j >= grupo.length) return;
+  const t = grupo[i]; grupo[i] = grupo[j]; grupo[j] = t;
+  grupo.forEach(function (x, k) {
+    if (x.orden !== k + 1) guardarRegistro('Rapidas', Object.assign({}, x, { orden: k + 1 }));
+  });
+  renderizarRapidas(true);
+}
+
+function hayEntradaActivaRapidas() {
+  const cont = document.getElementById('listaRapidas');
+  const a = document.activeElement;
+  return !!(cont && a && a.tagName === 'INPUT' && cont.contains(a));
+}
+
+let renderRapidasPendiente = false;
+
+// "forzar" omite la espera cuando la persona está escribiendo dentro de la lista
+// (así una sincronización no le borra lo que escribe).
+function renderizarRapidas(forzar) {
+  const cont = document.getElementById('listaRapidas');
+  if (!cont) return;
+  if (!forzar && hayEntradaActivaRapidas()) { renderRapidasPendiente = true; return; }
+  renderRapidasPendiente = false;
+  cont.textContent = '';
+
+  const pendientes = principalesRapidas().filter(function (r) { return !r.hecho; }).sort(porOrden);
+  const hechas = principalesRapidas().filter(function (r) { return r.hecho; }).sort(porOrden);
+
+  const boton = document.getElementById('botonOrden');
+  if (boton) {
+    boton.textContent = modoOrden ? 'Listo' : 'Ordenar';
+    boton.style.visibility = (pendientes.length + hechas.length) > 1 ? 'visible' : 'hidden';
+  }
+
+  if (!pendientes.length && !hechas.length) {
+    cont.appendChild(crearEl('p', 'texto-suave vacio', 'No hay tareas. Escribe una arriba para empezar.'));
+    return;
+  }
+  pendientes.forEach(function (r, i) { cont.appendChild(filaRapida(r, i, pendientes.length)); });
+  if (!pendientes.length) cont.appendChild(crearEl('p', 'texto-suave vacio', 'Todo al día.'));
+
+  if (hechas.length) {
+    const cab = crearEl('div', 'cabecera-completadas');
+    const b = crearEl('button', 'boton-texto', (completadasAbiertas ? '▾ ' : '▸ ') + 'Completadas (' + hechas.length + ')');
+    b.type = 'button';
+    b.addEventListener('click', function () { completadasAbiertas = !completadasAbiertas; renderizarRapidas(true); });
+    cab.appendChild(b);
+    const l = crearEl('button', 'boton-texto peligro', 'Limpiar');
+    l.type = 'button';
+    l.addEventListener('click', limpiarCompletadas);
+    cab.appendChild(l);
+    cont.appendChild(cab);
+    if (completadasAbiertas) hechas.forEach(function (r, i) { cont.appendChild(filaRapida(r, i, hechas.length)); });
+  }
+}
+
+function botonIcono(clase, etiqueta, simbolo, alPulsar) {
+  const b = crearEl('button', 'boton-icono ' + clase, simbolo);
+  b.type = 'button';
+  b.setAttribute('aria-label', etiqueta);
+  b.addEventListener('click', alPulsar);
+  return b;
+}
+
+// Una tarea (con sus subtareas si es principal).
+function filaRapida(r, indice, total) {
+  const bloque = crearEl('div', 'bloque-tarea');
+  bloque.appendChild(filaSimple(r, indice, total, false));
+  const subs = subtareasRapidas(r.id);
+  if (subs.length || subtareaDe === r.id) {
+    const cont = crearEl('div', 'subtareas');
+    subs.forEach(function (s, i) { cont.appendChild(filaSimple(s, i, subs.length, true)); });
+    if (subtareaDe === r.id) cont.appendChild(formularioSubtarea(r.id));
+    bloque.appendChild(cont);
+  }
+  return bloque;
+}
+
+function filaSimple(r, indice, total, esSub) {
+  const fila = crearEl('div', 'fila' + (r.hecho ? ' hecha' : ''));
+
+  const casilla = crearEl('button', 'casilla' + (r.hecho ? ' marcada' : ''));
+  casilla.type = 'button';
+  casilla.setAttribute('role', 'checkbox');
+  casilla.setAttribute('aria-checked', r.hecho ? 'true' : 'false');
+  casilla.setAttribute('aria-label', r.hecho ? 'Marcar como pendiente' : 'Marcar como hecha');
+  if (r.hecho) casilla.textContent = '✓';
+  casilla.addEventListener('click', function () { alternarHecho(r.id); });
+  fila.appendChild(casilla);
+
+  if (editandoId === r.id) {
+    const campo = crearEl('input', 'campo-edicion');
+    campo.type = 'text';
+    campo.value = r.texto;
+    campo.setAttribute('enterkeyhint', 'done');
+    let terminado = false;
+    const terminar = function (guardar) {
+      if (terminado) return;
+      terminado = true;
+      if (guardar) guardarEdicionRapida(r.id, campo.value); else { editandoId = null; renderizarRapidas(true); }
+    };
+    campo.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); campo.blur(); }
+      else if (e.key === 'Escape') { terminar(false); }
+    });
+    campo.addEventListener('blur', function () { terminar(true); });
+    fila.appendChild(campo);
+    setTimeout(function () { campo.focus(); campo.select(); }, 0);
+    return fila;
+  }
+
+  const texto = crearEl('span', 'texto-tarea', r.texto);
+  texto.addEventListener('click', function () { editandoId = r.id; renderizarRapidas(true); });
+  fila.appendChild(texto);
+
+  const acciones = crearEl('div', 'acciones');
+  if (modoOrden) {
+    const arriba = botonIcono('', 'Subir', '▲', function () { moverRapida(r.id, -1); });
+    const abajo = botonIcono('', 'Bajar', '▼', function () { moverRapida(r.id, 1); });
+    if (indice === 0) arriba.disabled = true;
+    if (indice === total - 1) abajo.disabled = true;
+    acciones.appendChild(arriba);
+    acciones.appendChild(abajo);
+  } else {
+    if (!esSub && !r.hecho) {
+      acciones.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+        subtareaDe = subtareaDe === r.id ? null : r.id;
+        renderizarRapidas(true);
+      }));
+    }
+    acciones.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarRapida(r.id); }));
+  }
+  fila.appendChild(acciones);
+  return fila;
+}
+
+function formularioSubtarea(padreId) {
+  const f = crearEl('form', 'fila fila-nueva');
+  f.noValidate = true;
+  const campo = crearEl('input', 'campo-edicion');
+  campo.type = 'text';
+  campo.placeholder = 'Nueva subtarea';
+  campo.setAttribute('enterkeyhint', 'done');
+  const agregar = crearEl('button', 'boton-mini', 'Agregar');
+  agregar.type = 'submit';
+  const cancelar = crearEl('button', 'boton-mini suave', 'Cerrar');
+  cancelar.type = 'button';
+  cancelar.addEventListener('click', function () { subtareaDe = null; renderizarRapidas(true); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (agregarRapida(campo.value, padreId)) {
+      renderizarRapidas(true); // se mantiene abierto para agregar otra
+    } else {
+      campo.classList.add('campo-error');
+      campo.placeholder = 'Escribe la subtarea';
+    }
+  });
+  campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaDe = null; renderizarRapidas(true); } });
+  f.appendChild(campo);
+  f.appendChild(agregar);
+  f.appendChild(cancelar);
+  setTimeout(function () { campo.focus(); }, 0);
+  return f;
+}
+
+function iniciarRapidas() {
+  const form = document.getElementById('formRapida');
+  const campo = document.getElementById('campoRapida');
+  const aviso = document.getElementById('avisoRapida');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!campo.value.trim()) {
+      aviso.textContent = 'Escribe la tarea antes de agregar.';
+      aviso.style.display = 'block';
+      campo.classList.add('campo-error');
+      campo.focus();
+      return;
+    }
+    aviso.style.display = 'none';
+    campo.classList.remove('campo-error');
+    agregarRapida(campo.value, '');
+    campo.value = '';
+    campo.focus();
+    renderizarRapidas(true);
+  });
+  campo.addEventListener('input', function () {
+    aviso.style.display = 'none';
+    campo.classList.remove('campo-error');
+  });
+  document.getElementById('botonOrden').addEventListener('click', function () {
+    modoOrden = !modoOrden;
+    renderizarRapidas(true);
+  });
+  // Si la sincronización dejó una actualización en espera, se aplica al soltar el campo.
+  document.addEventListener('focusout', function () {
+    setTimeout(function () { if (renderRapidasPendiente && !hayEntradaActivaRapidas()) renderizarRapidas(true); }, 50);
+  });
+  renderizarRapidas(true);
 }
 
 // ============================================================
@@ -460,7 +749,9 @@ function iniciar() {
     b.addEventListener('click', function () { irA(b.getAttribute('data-pantalla')); });
   });
   document.getElementById('botonAgregar').addEventListener('click', function () {
-    mostrarAvisoFlotante('El botón + se activa en el siguiente paso, con las pantallas.');
+    // Por ahora agrega una tarea rápida. Cuando exista Planificadas, ofrecerá elegir.
+    irA('Rapidas');
+    document.getElementById('campoRapida').focus();
   });
   document.getElementById('botonCampana').addEventListener('click', function () {
     mostrarAvisoFlotante('Las alertas se activan junto con la pantalla de Inicio.');
@@ -471,6 +762,7 @@ function iniciar() {
   document.getElementById('botonForzar').addEventListener('click', forzarActualizacion);
 
   iniciarConfiguracion();
+  iniciarRapidas();
 
   window.addEventListener('online', function () { sincronizar(false); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
