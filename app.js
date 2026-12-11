@@ -37,7 +37,7 @@ function cargarDb() {
 }
 
 function cargarMeta() {
-  const base = { url: '', token: '', lastSync: '', schemaKey: '' };
+  const base = { url: '', token: '', lastSync: '', schemaKey: '', plegadas: {}, destino: { url: '', clave: '', activo: false } };
   try {
     const crudo = localStorage.getItem(CLAVE_META);
     if (crudo) Object.assign(base, JSON.parse(crudo));
@@ -64,6 +64,7 @@ function buscar(hoja, clave) {
 // Crea o modifica un registro y lo marca como pendiente de enviar (_d).
 function guardarRegistro(hoja, rec) {
   const k = CLAVE_DE[hoja];
+  const previo = buscar(hoja, rec[k]);
   const nuevo = Object.assign({}, rec);
   SCHEMA[hoja].forEach(function (c) {
     if (nuevo[c] === undefined || nuevo[c] === null) nuevo[c] = NUMERICAS.indexOf(c) >= 0 ? 0 : '';
@@ -74,6 +75,7 @@ function guardarRegistro(hoja, rec) {
   if (i >= 0) db[hoja][i] = nuevo; else db[hoja].push(nuevo);
   guardarDb();
   programarSync();
+  if (hoja === 'Tareas') registrarCambioFecha(previo, nuevo); // aviso a la otra app (ver sección de conexión)
   return nuevo;
 }
 
@@ -87,9 +89,17 @@ function borrarRegistro(hoja, clave) {
 function sembrarCategorias() {
   if (db.CategoriasTareas.length) return;
   CATEGORIAS_INICIALES.forEach(function (c) {
-    db.CategoriasTareas.push({ id: c.id, nombre: c.nombre, orden: c.orden, updatedAt: FECHA_SEMILLA, eliminado: 0, _d: true });
+    db.CategoriasTareas.push({ id: c.id, nombre: c.nombre, orden: c.orden, color: c.color, updatedAt: FECHA_SEMILLA, eliminado: 0, _d: true });
   });
   guardarDb();
+}
+
+// Subtareas plegadas: se recuerda por aparato (no viaja al Sheet).
+function estaPlegada(id) { return !!(meta.plegadas && meta.plegadas[id]); }
+function fijarPlegada(id, plegada) {
+  if (!meta.plegadas) meta.plegadas = {};
+  if (plegada) meta.plegadas[id] = true; else delete meta.plegadas[id];
+  guardarMeta();
 }
 
 function contarPendientes() {
@@ -278,6 +288,7 @@ let pantallaActual = 'Inicio';
 
 function irA(nombre) {
   pantallaActual = nombre;
+  panelFiltrosAbierto = false;
   PANTALLAS.forEach(function (p) {
     const sec = document.getElementById('pantalla' + p);
     const nav = document.getElementById('nav' + p);
@@ -334,6 +345,7 @@ function renderizar() {
   renderizarPlanificadas();
   renderizarCategorias();
   renderizarMatriz();
+  renderizarSalida();
 }
 
 // ---------- Configuración de sincronización ----------
@@ -404,6 +416,7 @@ function subtareasRapidas(id) { return rapidasVivas().filter(function (r) { retu
 function agregarRapida(texto, padreId) {
   texto = String(texto || '').trim();
   if (!texto) return false;
+  if (padreId) fijarPlegada(padreId, false); // al agregar una subtarea, se despliegan
   const hermanos = rapidasVivas().filter(function (r) { return (r.padreId || '') === (padreId || ''); });
   const orden = hermanos.reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
   guardarRegistro('Rapidas', { id: nuevoId('rap'), texto: texto, hecho: 0, orden: orden, padreId: padreId || '', eliminado: 0 });
@@ -424,6 +437,22 @@ function guardarEdicionRapida(id, texto) {
   if (r && texto && texto !== r.texto) guardarRegistro('Rapidas', Object.assign({}, r, { texto: texto }));
   else if (r && !texto) mostrarAvisoFlotante('La tarea no puede quedar vacía. Se dejó el texto anterior.');
   renderizarRapidas(true);
+}
+
+// Pide confirmación antes de borrar.
+function pedirBorrarRapida(id) {
+  const r = buscar('Rapidas', id);
+  if (!r) return;
+  const subs = r.padreId ? [] : subtareasRapidas(id);
+  confirmarBorrado(r.padreId ? '¿Borrar esta subtarea?' : '¿Borrar esta tarea?',
+    '"' + r.texto + '"' + (subs.length ? '. También se borrarán sus ' + subs.length + ' subtarea(s).' : ''),
+    'Borrar', function () { borrarRapida(id); });
+}
+
+function pedirLimpiarCompletadas() {
+  const n = rapidasVivas().filter(function (r) { return r.hecho; }).length;
+  if (!n) return;
+  confirmarBorrado('¿Limpiar completadas?', 'Se borrarán las ' + n + ' tarea(s) completada(s), con sus subtareas.', 'Limpiar', limpiarCompletadas);
 }
 
 // Borra una tarea (y sus subtareas) con opción de deshacer.
@@ -516,7 +545,7 @@ function renderizarRapidas(forzar) {
     cab.appendChild(b);
     const l = crearEl('button', 'boton-texto peligro', 'Limpiar');
     l.type = 'button';
-    l.addEventListener('click', limpiarCompletadas);
+    l.addEventListener('click', pedirLimpiarCompletadas);
     cab.appendChild(l);
     cont.appendChild(cab);
     if (completadasAbiertas) hechas.forEach(function (r, i) { cont.appendChild(filaRapida(r, i, hechas.length)); });
@@ -536,7 +565,7 @@ function filaRapida(r, indice, total) {
   const bloque = crearEl('div', 'bloque-tarea');
   bloque.appendChild(filaSimple(r, indice, total, false));
   const subs = subtareasRapidas(r.id);
-  if (subs.length || subtareaDe === r.id) {
+  if ((subs.length && !estaPlegada(r.id)) || subtareaDe === r.id) {
     const cont = crearEl('div', 'subtareas');
     subs.forEach(function (s, i) { cont.appendChild(filaSimple(s, i, subs.length, true)); });
     if (subtareaDe === r.id) cont.appendChild(formularioSubtarea(r.id));
@@ -592,14 +621,20 @@ function filaSimple(r, indice, total, esSub) {
     acciones.appendChild(arriba);
     acciones.appendChild(abajo);
   } else {
+    const nSubs = esSub ? 0 : subtareasRapidas(r.id).length;
+    if (nSubs) acciones.appendChild(botonPlegar(r.id, nSubs, function () { renderizarRapidas(true); }));
     if (!esSub && !r.hecho) {
       acciones.appendChild(botonCuadrante('Rapidas', r));
       acciones.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+        fijarPlegada(r.id, false);
         subtareaDe = subtareaDe === r.id ? null : r.id;
         renderizarRapidas(true);
       }));
     }
-    acciones.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarRapida(r.id); }));
+    acciones.appendChild(botonIcono('', 'Editar', '✎', function () {
+      abrirFormularioTexto({ titulo: esSub ? 'Editar subtarea' : 'Editar tarea', hoja: 'Rapidas', id: r.id, campo: 'texto', conCuadrante: !esSub });
+    }));
+    acciones.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarRapida(r.id); }));
   }
   fila.appendChild(acciones);
   return fila;
@@ -875,6 +910,15 @@ function botonHoja(texto, clase, alPulsar) {
   return b;
 }
 
+// Ventana de confirmación antes de borrar.
+function confirmarBorrado(titulo, detalle, textoBoton, alConfirmar) {
+  const caja = crearHoja(titulo, detalle);
+  const acc = crearEl('div', 'hoja-acciones');
+  acc.appendChild(botonHoja(textoBoton, 'boton-peligro', function () { cerrarHoja(); alConfirmar(); }));
+  acc.appendChild(botonHoja('Cancelar', '', cerrarHoja));
+  caja.appendChild(acc);
+}
+
 // Campo de texto para editar sobre la marcha: Enter guarda, Escape cancela.
 function campoEdicion(valor, guardar, cancelar) {
   const campo = crearEl('input', 'campo-edicion');
@@ -906,6 +950,62 @@ function restaurarRegistros(hoja, copias) {
   refrescarListas();
 }
 
+// Botón para plegar / desplegar las subtareas de una tarea.
+function botonPlegar(id, cantidad, alCambiar) {
+  const plegada = estaPlegada(id);
+  const b = crearEl('button', 'boton-plegar', (plegada ? '▸ ' : '▾ ') + cantidad);
+  b.type = 'button';
+  b.setAttribute('aria-label', (plegada ? 'Desplegar' : 'Plegar') + ' subtareas');
+  b.setAttribute('aria-expanded', plegada ? 'false' : 'true');
+  b.addEventListener('click', function () { fijarPlegada(id, !plegada); alCambiar(); });
+  return b;
+}
+
+// Formulario sencillo para modificar el texto de una tarea o subtarea
+// (y su cuadrante si es una tarea principal).
+function abrirFormularioTexto(opc) {
+  const r = buscar(opc.hoja, opc.id);
+  if (!r) return;
+  const caja = crearHoja(opc.titulo);
+  const f = crearEl('form');
+  f.noValidate = true;
+  const l1 = crearEl('label', '', 'Texto');
+  const campo = crearEl('input'); campo.type = 'text'; campo.value = r[opc.campo]; campo.setAttribute('enterkeyhint', 'done');
+  f.appendChild(l1); f.appendChild(campo);
+  let cua = null;
+  if (opc.conCuadrante) {
+    f.appendChild(crearEl('label', '', 'Cuadrante (urgente / importante)'));
+    cua = selectCuadrante(cuadranteValido(r.cuadrante));
+    f.appendChild(cua);
+  }
+  const aviso = crearEl('div', 'aviso-formulario'); aviso.style.display = 'none';
+  const guardar = crearEl('button', 'boton-principal', 'Guardar cambios'); guardar.type = 'submit';
+  f.appendChild(aviso); f.appendChild(guardar);
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const t = campo.value.trim();
+    if (!t) { aviso.textContent = 'El texto no puede quedar vacío.'; aviso.style.display = 'block'; campo.classList.add('campo-error'); campo.focus(); return; }
+    const cambios = {};
+    cambios[opc.campo] = t;
+    if (cua) cambios.cuadrante = cua.value;
+    guardarRegistro(opc.hoja, Object.assign({}, buscar(opc.hoja, opc.id), cambios));
+    cerrarHoja();
+    refrescarListas();
+  });
+  campo.addEventListener('input', function () { aviso.style.display = 'none'; campo.classList.remove('campo-error'); });
+  caja.appendChild(f);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cancelar', '', cerrarHoja));
+  setTimeout(function () { campo.focus(); }, 50);
+}
+
+function selectCuadrante(valor) {
+  const cua = crearEl('select');
+  const oq = crearEl('option', '', 'Sin clasificar'); oq.value = ''; cua.appendChild(oq);
+  CUADRANTES.forEach(function (q) { const o = crearEl('option', '', q.nombre + ' (' + q.detalle.toLowerCase() + ')'); o.value = q.id; cua.appendChild(o); });
+  cua.value = valor || '';
+  return cua;
+}
+
 // ============================================================
 // Fechas (siempre en hora local, al mediodía para evitar líos de horario de verano)
 // ============================================================
@@ -929,13 +1029,51 @@ function textoFecha(iso) {
 }
 
 // ============================================================
-// Categorías
+// Categorías (con color suave)
 // ============================================================
 function categoriasVivas() { return db.CategoriasTareas.filter(function (c) { return !c.eliminado; }).sort(porOrden); }
 function nombreCategoria(id) {
   if (!id) return '';
   const c = db.CategoriasTareas.find(function (x) { return x.id === id && !x.eliminado; });
   return c ? c.nombre : '';
+}
+
+// Color de una categoría: el guardado, o uno por defecto estable si aún no tiene.
+function colorCategoria(c) {
+  if (c && COLORES_CATEGORIA.indexOf(c.color) >= 0) return c.color;
+  if (c && COLOR_INICIAL[c.id]) return COLOR_INICIAL[c.id];
+  const i = Math.max(0, ((c && c.orden) || 1) - 1);
+  return COLORES_CATEGORIA[i % COLORES_CATEGORIA.length];
+}
+function claseCategoria(id) {
+  const c = id ? db.CategoriasTareas.find(function (x) { return x.id === id && !x.eliminado; }) : null;
+  return c ? 'cat-' + colorCategoria(c) : '';
+}
+function siguienteColorLibre() {
+  const usados = categoriasVivas().map(colorCategoria);
+  const libre = COLORES_CATEGORIA.find(function (x) { return usados.indexOf(x) < 0; });
+  return libre || COLORES_CATEGORIA[categoriasVivas().length % COLORES_CATEGORIA.length];
+}
+
+function abrirPaletaCategoria(id) {
+  const c = buscar('CategoriasTareas', id);
+  if (!c) return;
+  const caja = crearHoja('Color de la categoría', c.nombre);
+  const actual = colorCategoria(c);
+  const rejilla = crearEl('div', 'paleta');
+  COLORES_CATEGORIA.forEach(function (col) {
+    const b = crearEl('button', 'muestra-grande cat-' + col + (col === actual ? ' elegida' : ''), col === actual ? '✓' : '');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'Color ' + col);
+    b.addEventListener('click', function () {
+      cerrarHoja();
+      guardarRegistro('CategoriasTareas', Object.assign({}, buscar('CategoriasTareas', id), { color: col }));
+      refrescarListas();
+    });
+    rejilla.appendChild(b);
+  });
+  caja.appendChild(rejilla);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
 }
 
 function hayEntradaActivaEn(idContenedor) {
@@ -945,6 +1083,8 @@ function hayEntradaActivaEn(idContenedor) {
 }
 
 let renderCategoriasPendiente = false;
+let editandoCategoriaId = null;
+
 function renderizarCategorias(forzar) {
   const cont = document.getElementById('listaCategorias');
   if (!cont) return;
@@ -955,6 +1095,12 @@ function renderizarCategorias(forzar) {
   if (!lista.length) cont.appendChild(crearEl('p', 'texto-suave vacio', 'No hay categorías.'));
   lista.forEach(function (c, i) {
     const fila = crearEl('div', 'fila');
+    const col = crearEl('button', 'boton-color');
+    col.type = 'button';
+    col.setAttribute('aria-label', 'Cambiar color de ' + c.nombre);
+    col.appendChild(crearEl('span', 'muestra-cat cat-' + colorCategoria(c)));
+    col.addEventListener('click', function () { abrirPaletaCategoria(c.id); });
+    fila.appendChild(col);
     if (editandoCategoriaId === c.id) {
       fila.appendChild(campoEdicion(c.nombre,
         function (v) { guardarNombreCategoria(c.id, v); },
@@ -970,13 +1116,11 @@ function renderizarCategorias(forzar) {
     if (i === 0) sube.disabled = true;
     if (i === lista.length - 1) baja.disabled = true;
     acc.appendChild(sube); acc.appendChild(baja);
-    acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarCategoria(c.id); }));
+    acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarCategoria(c.id); }));
     fila.appendChild(acc);
     cont.appendChild(fila);
   });
 }
-
-let editandoCategoriaId = null;
 
 function existeCategoria(nombre, exceptoId) {
   const n = nombre.trim().toLowerCase();
@@ -1006,6 +1150,15 @@ function moverCategoria(id, dir) {
   refrescarListas();
 }
 
+function pedirBorrarCategoria(id) {
+  const c = buscar('CategoriasTareas', id);
+  if (!c) return;
+  const usadas = planPrincipales().filter(function (t) { return t.categoriaId === id; }).length;
+  confirmarBorrado('¿Borrar la categoría "' + c.nombre + '"?',
+    usadas ? 'Hay ' + usadas + ' tarea(s) con esta categoría. Quedarán sin categoría.' : 'Ninguna tarea la usa.',
+    'Borrar', function () { borrarCategoria(id); });
+}
+
 function borrarCategoria(id) {
   const c = buscar('CategoriasTareas', id);
   if (!c) return;
@@ -1033,7 +1186,7 @@ function iniciarCategorias() {
     }
     aviso.style.display = 'none'; campo.classList.remove('campo-error');
     const orden = categoriasVivas().reduce(function (m, c) { return Math.max(m, c.orden); }, 0) + 1;
-    guardarRegistro('CategoriasTareas', { id: nuevoId('cat'), nombre: nombre, orden: orden, eliminado: 0 });
+    guardarRegistro('CategoriasTareas', { id: nuevoId('cat'), nombre: nombre, orden: orden, eliminado: 0, color: siguienteColorLibre() });
     campo.value = '';
     refrescarListas();
   });
@@ -1105,6 +1258,7 @@ function agregarPlanificada(d) {
 function agregarSubtareaPlan(texto, padreId) {
   texto = String(texto || '').trim();
   if (!texto) return false;
+  fijarPlegada(padreId, false);
   const orden = subtareasPlan(padreId).reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
   guardarRegistro('Tareas', { id: nuevoId('tar'), descripcion: texto, categoriaId: '', fecha: '', hecho: 0, orden: orden, padreId: padreId, eliminado: 0, cuadrante: '' });
   return true;
@@ -1136,6 +1290,15 @@ function guardarDescripcionPlan(id, valor) {
   refrescarListas();
 }
 
+function pedirBorrarPlan(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const subs = r.padreId ? [] : subtareasPlan(id);
+  confirmarBorrado(r.padreId ? '¿Borrar esta subtarea?' : '¿Borrar esta tarea?',
+    '"' + r.descripcion + '"' + (subs.length ? '. También se borrarán sus ' + subs.length + ' subtarea(s).' : ''),
+    'Borrar', function () { borrarPlan(id); });
+}
+
 function borrarPlan(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
@@ -1152,18 +1315,17 @@ function abrirSelectorCategoria(id) {
   if (!r) return;
   const caja = crearHoja('Categoría', r.descripcion);
   const actual = nombreCategoria(r.categoriaId) ? r.categoriaId : '';
-  const opciones = categoriasVivas().map(function (c) { return { id: c.id, nombre: c.nombre }; });
-  opciones.push({ id: '', nombre: 'Sin categoría' });
+  const opciones = categoriasVivas().map(function (c) { return { id: c.id, nombre: c.nombre, clase: 'cat-' + colorCategoria(c) }; });
+  opciones.push({ id: '', nombre: 'Sin categoría', clase: '' });
   opciones.forEach(function (o) {
     const b = crearEl('button', 'opcion-q' + (o.id === actual ? ' elegida' : ''));
     b.type = 'button';
+    if (o.clase) b.appendChild(crearEl('span', 'muestra-cat ' + o.clase));
     b.appendChild(crearEl('b', '', o.nombre));
     b.addEventListener('click', function () { cerrarHoja(); cambiarCampoPlan(id, { categoriaId: o.id }); });
     caja.appendChild(b);
   });
-  const acc = crearEl('div', 'hoja-acciones');
-  acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
-  caja.appendChild(acc);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
 }
 
 function abrirSelectorFecha(id) {
@@ -1179,20 +1341,21 @@ function abrirSelectorFecha(id) {
   accesos.appendChild(botonHoja('Mañana', '', function () { campo.value = sumarDias(hoyISO(), 1); }));
   accesos.appendChild(botonHoja('En 7 días', '', function () { campo.value = sumarDias(hoyISO(), 7); }));
   caja.appendChild(accesos);
-  const guardar = botonHoja('Guardar fecha', 'boton-principal', function () {
+  caja.appendChild(botonHoja('Guardar fecha', 'boton-principal', function () {
     cerrarHoja();
     cambiarCampoPlan(id, { fecha: fechaValida(campo.value) ? campo.value : '' });
-  });
-  caja.appendChild(guardar);
+  }));
   const acc = crearEl('div', 'hoja-acciones');
   acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, { fecha: '' }); }));
   acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
   caja.appendChild(acc);
 }
 
-// ---------- Formulario de nueva tarea planificada ----------
-function abrirNuevaPlanificada() {
-  const caja = crearHoja('Nueva tarea planificada');
+// ---------- Formulario de tarea planificada (nueva o para modificar) ----------
+function abrirNuevaPlanificada() { abrirFormularioPlan(null); }
+
+function abrirFormularioPlan(r) {
+  const caja = crearHoja(r ? 'Editar tarea' : 'Nueva tarea planificada');
   const f = crearEl('form');
   f.noValidate = true;
 
@@ -1202,17 +1365,23 @@ function abrirNuevaPlanificada() {
   const cat = crearEl('select');
   const optSin = crearEl('option', '', 'Sin categoría'); optSin.value = ''; cat.appendChild(optSin);
   categoriasVivas().forEach(function (c) { const o = crearEl('option', '', c.nombre); o.value = c.id; cat.appendChild(o); });
-  if (filtros.categoria && filtros.categoria !== '__sin') cat.value = filtros.categoria;
   const l3 = crearEl('label', '', 'Cuadrante (urgente / importante)');
-  const cua = crearEl('select');
-  const oq = crearEl('option', '', 'Sin clasificar'); oq.value = ''; cua.appendChild(oq);
-  CUADRANTES.forEach(function (q) { const o = crearEl('option', '', q.nombre + ' (' + q.detalle.toLowerCase() + ')'); o.value = q.id; cua.appendChild(o); });
+  const cua = selectCuadrante('');
   const l4 = crearEl('label', '', 'Fecha (opcional)');
   const fecha = crearEl('input'); fecha.type = 'date';
 
+  if (r) {
+    desc.value = r.descripcion;
+    cat.value = nombreCategoria(r.categoriaId) ? r.categoriaId : '';
+    cua.value = cuadranteValido(r.cuadrante);
+    fecha.value = fechaValida(r.fecha) ? r.fecha : '';
+  } else if (filtros.categoria && filtros.categoria !== '__sin') {
+    cat.value = filtros.categoria;
+  }
+
   const aviso = crearEl('div', 'aviso-formulario');
   aviso.style.display = 'none';
-  const guardar = crearEl('button', 'boton-principal', 'Guardar tarea');
+  const guardar = crearEl('button', 'boton-principal', r ? 'Guardar cambios' : 'Guardar tarea');
   guardar.type = 'submit';
 
   [l1, desc, l2, cat, l3, cua, l4, fecha, aviso, guardar].forEach(function (x) { f.appendChild(x); });
@@ -1226,10 +1395,13 @@ function abrirNuevaPlanificada() {
       desc.focus();
       return;
     }
-    const nueva = agregarPlanificada({ descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaValida(fecha.value) ? fecha.value : '' });
+    const datos = { descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaValida(fecha.value) ? fecha.value : '' };
+    let resultado;
+    if (r) resultado = guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', r.id), datos));
+    else resultado = agregarPlanificada(datos);
     cerrarHoja();
     refrescarListas();
-    mostrarAvisoFlotante(pasaFiltros(nueva) ? 'Tarea creada' : 'Tarea creada, pero un filtro activo la oculta.');
+    mostrarAvisoFlotante(pasaFiltros(resultado) ? (r ? 'Cambios guardados' : 'Tarea creada') : (r ? 'Cambios guardados, pero un filtro activo la oculta.' : 'Tarea creada, pero un filtro activo la oculta.'));
   });
   desc.addEventListener('input', function () { aviso.style.display = 'none'; desc.classList.remove('campo-error'); });
   caja.appendChild(f);
@@ -1264,6 +1436,7 @@ function renderizarPlanificadas(forzar) {
 function tarjetaPlan(r) {
   const q = cuadranteValido(r.cuadrante);
   const t = crearEl('div', 'tarjeta tarea-plan' + (r.hecho ? ' hecha' : '') + (q && !r.hecho ? ' con-qt q-' + q : ''));
+  const subs = subtareasPlan(r.id);
 
   // 1) Descripción
   const fila = crearEl('div', 'fila');
@@ -1278,18 +1451,21 @@ function tarjetaPlan(r) {
     fila.appendChild(txt);
   }
   const acc = crearEl('div', 'acciones');
+  if (subs.length) acc.appendChild(botonPlegar(r.id, subs.length, function () { renderizarPlanificadas(true); }));
   if (!r.hecho) acc.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+    fijarPlegada(r.id, false);
     subtareaPlanDe = subtareaPlanDe === r.id ? null : r.id;
     renderizarPlanificadas(true);
   }));
-  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarPlan(r.id); }));
+  acc.appendChild(botonIcono('', 'Editar', '✎', function () { abrirFormularioPlan(r); }));
+  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarPlan(r.id); }));
   fila.appendChild(acc);
   t.appendChild(fila);
 
-  // 2) Categoría (más pequeña), 3) cuadrante con su color, y la fecha
+  // 2) Categoría (más pequeña, con su color suave), 3) cuadrante con su color, y la fecha
   const chips = crearEl('div', 'chips');
   const nomCat = nombreCategoria(r.categoriaId);
-  const cCat = crearEl('button', 'chip chip-cat' + (nomCat ? '' : ' vacio'), nomCat || 'Sin categoría');
+  const cCat = crearEl('button', 'chip chip-cat' + (nomCat ? ' con-color ' + claseCategoria(r.categoriaId) : ' vacio'), nomCat || 'Sin categoría');
   cCat.type = 'button';
   cCat.addEventListener('click', function () { abrirSelectorCategoria(r.id); });
   chips.appendChild(cCat);
@@ -1310,9 +1486,8 @@ function tarjetaPlan(r) {
   chips.appendChild(cF);
   t.appendChild(chips);
 
-  // Subtareas
-  const subs = subtareasPlan(r.id);
-  if (subs.length || subtareaPlanDe === r.id) {
+  // Subtareas (se pueden plegar)
+  if ((subs.length && !estaPlegada(r.id)) || subtareaPlanDe === r.id) {
     const cont = crearEl('div', 'subtareas');
     subs.forEach(function (s) { cont.appendChild(filaSubtareaPlan(s)); });
     if (subtareaPlanDe === r.id) cont.appendChild(formularioSubtareaPlan(r.id));
@@ -1345,7 +1520,10 @@ function filaSubtareaPlan(s) {
     fila.appendChild(txt);
   }
   const acc = crearEl('div', 'acciones');
-  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { borrarPlan(s.id); }));
+  acc.appendChild(botonIcono('', 'Editar', '✎', function () {
+    abrirFormularioTexto({ titulo: 'Editar subtarea', hoja: 'Tareas', id: s.id, campo: 'descripcion', conCuadrante: false });
+  }));
+  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarPlan(s.id); }));
   fila.appendChild(acc);
   return fila;
 }
@@ -1369,7 +1547,7 @@ function formularioSubtareaPlan(padreId) {
   return f;
 }
 
-// ---------- Filtros (ocultos hasta apretar el botón) ----------
+// ---------- Filtros (ocultos hasta apretar el botón; se abren por encima de la lista) ----------
 function selectFiltro(etiqueta, clave, opciones) {
   const caja = crearEl('div');
   caja.appendChild(crearEl('label', '', etiqueta));
@@ -1387,7 +1565,9 @@ function selectFiltro(etiqueta, clave, opciones) {
 
 function construirPanelFiltros() {
   const p = document.getElementById('panelFiltros');
+  const fondo = document.getElementById('fondoFiltros');
   p.style.display = panelFiltrosAbierto ? 'block' : 'none';
+  fondo.style.display = panelFiltrosAbierto ? 'block' : 'none';
   if (!panelFiltrosAbierto) return;
   if (document.activeElement && document.activeElement.tagName === 'SELECT' && p.contains(document.activeElement)) return;
   p.textContent = '';
@@ -1396,15 +1576,22 @@ function construirPanelFiltros() {
   p.appendChild(selectFiltro('Cuadrante', 'cuadrante', [['', 'Todos']].concat(CUADRANTES.map(function (q) { return [q.id, q.nombre]; })).concat([['__sin', 'Sin clasificar']])));
   p.appendChild(selectFiltro('Estado', 'estado', [['pendientes', 'Pendientes'], ['hechas', 'Hechas'], ['todas', 'Todas']]));
   p.appendChild(selectFiltro('Fecha', 'fecha', [['', 'Todas'], ['atrasadas', 'Atrasadas'], ['hoy', 'Hoy'], ['semana', 'Próximos 7 días'], ['sin', 'Sin fecha']]));
-  p.appendChild(botonHoja('Limpiar filtros', 'boton-secundario', function () {
+  const acc = crearEl('div', 'acciones-filtros');
+  acc.appendChild(botonHoja('Limpiar filtros', 'boton-secundario', function () {
     filtros = { categoria: '', cuadrante: '', estado: 'pendientes', fecha: '' };
     renderizarPlanificadas(true);
   }));
+  acc.appendChild(botonHoja('Listo', 'boton-principal', function () { panelFiltrosAbierto = false; renderizarPlanificadas(true); }));
+  p.appendChild(acc);
 }
 
 function iniciarPlanificadas() {
   document.getElementById('botonFiltro').addEventListener('click', function () {
     panelFiltrosAbierto = !panelFiltrosAbierto;
+    renderizarPlanificadas(true);
+  });
+  document.getElementById('fondoFiltros').addEventListener('click', function () {
+    panelFiltrosAbierto = false;
     renderizarPlanificadas(true);
   });
   document.getElementById('botonNuevaPlanificada').addEventListener('click', abrirNuevaPlanificada);
@@ -1431,6 +1618,209 @@ function accionCentral() {
   b.addEventListener('click', function () { cerrarHoja(); irA('Planificadas'); abrirNuevaPlanificada(); });
   caja.appendChild(a); caja.appendChild(b);
   caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
+}
+
+// ============================================================
+// Conexión de salida: avisar a la otra app de las tareas con fecha
+//
+// Cada vez que una tarea planificada con fecha se crea, cambia (título,
+// fecha, hecha), se borra, se le quita la fecha o se deshace alguno de
+// esos cambios, se guarda en una cola local la versión MÁS RECIENTE de
+// esa tarea y se envía a la otra app. Como siempre viaja el estado
+// actual (no un historial de pasos), editar o deshacer nunca la deja
+// con datos viejos. La categoría y el cuadrante no se envían por ahora.
+//
+// Formato del mensaje (el mismo que usa la app de Gestión: clave, accion, datos):
+//   { clave, accion: 'recibir_fechas_tareas',
+//     datos: { origen: 'app-tareas', version: 1, enviadoEn, elementos: [ ... ] } }
+// Cada elemento: { id, tipo, estado ('activa' | 'retirada'), motivo, titulo,
+//                  fecha (AAAA-MM-DD), hecha, actualizadoEn, extra: {} }
+// ============================================================
+const CLAVE_SALIDA = 'tareas_salida_v1';
+const ACCION_SALIDA = 'recibir_fechas_tareas';
+const VERSION_FORMATO_SALIDA = 1;
+let salida = cargarSalida();
+let enviandoSalida = false;
+let temporizadorSalida = null;
+
+function cargarSalida() {
+  const base = { cola: {}, firmas: {}, ultimoOk: '', ultimoError: '' };
+  try {
+    const c = localStorage.getItem(CLAVE_SALIDA);
+    if (c) Object.assign(base, JSON.parse(c));
+  } catch (e) { }
+  return base;
+}
+function guardarSalida() { try { localStorage.setItem(CLAVE_SALIDA, JSON.stringify(salida)); } catch (e) { } }
+
+function destinoListo() {
+  const d = meta.destino;
+  return !!(d && d.activo && d.url && d.clave);
+}
+
+// Resume lo que importa de un elemento, para no enviar dos veces lo mismo.
+function firmaInstantanea(s) { return JSON.stringify([s.estado, s.motivo, s.titulo, s.fecha, s.hecha]); }
+
+function instantanea(r, estado, motivo, fecha) {
+  return {
+    id: r.id, tipo: 'tarea', estado: estado, motivo: motivo || '',
+    titulo: r.descripcion, fecha: fecha, hecha: !!r.hecho,
+    actualizadoEn: r.updatedAt, extra: {}
+  };
+}
+
+// Se llama cada vez que se guarda una tarea (principal o subtarea) de la hoja Tareas.
+function registrarCambioFecha(previo, nuevo) {
+  if (nuevo.padreId) return; // las subtareas no tienen fecha
+  const teniaFecha = !!(previo && !previo.eliminado && !previo.padreId && fechaValida(previo.fecha));
+  const tieneFecha = !nuevo.eliminado && fechaValida(nuevo.fecha);
+  let snap = null;
+  if (tieneFecha) snap = instantanea(nuevo, 'activa', '', nuevo.fecha);
+  else if (teniaFecha) snap = instantanea(nuevo, 'retirada', nuevo.eliminado ? 'eliminada' : 'sin_fecha', previo.fecha);
+  if (snap) encolarSalida(snap);
+}
+
+function encolarSalida(snap) {
+  // Si la versión nueva es igual a la última que la otra app ya recibió, no hay nada que enviar.
+  if (salida.firmas[snap.id] === firmaInstantanea(snap)) delete salida.cola[snap.id];
+  else salida.cola[snap.id] = snap;
+  guardarSalida();
+  renderizarSalida();
+  programarSalida();
+}
+
+function programarSalida(ms) {
+  clearTimeout(temporizadorSalida);
+  temporizadorSalida = setTimeout(enviarSalida, ms === undefined ? 2000 : ms);
+}
+
+async function enviarSalida() {
+  if (enviandoSalida) return;
+  const ids = Object.keys(salida.cola);
+  if (!ids.length || !destinoListo() || !navigator.onLine) { renderizarSalida(); return; }
+  enviandoSalida = true;
+  renderizarSalida();
+  const enviados = ids.map(function (id) { return salida.cola[id]; });
+  let falloAviso = false;
+  try {
+    const control = new AbortController();
+    const temporizador = setTimeout(function () { control.abort(); }, TIEMPO_LIMITE_MS);
+    let respuesta;
+    try {
+      respuesta = await fetch(meta.destino.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          clave: meta.destino.clave,
+          accion: ACCION_SALIDA,
+          datos: { origen: 'app-tareas', version: VERSION_FORMATO_SALIDA, enviadoEn: ahoraISO(), elementos: enviados }
+        }),
+        signal: control.signal
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new ErrorSync('La otra app tardó demasiado en responder.');
+      throw new ErrorSync('No se pudo conectar con la otra app. Revisa que la URL termine en /exec y que el acceso sea "Cualquier persona".');
+    } finally {
+      clearTimeout(temporizador);
+    }
+    if (!respuesta.ok) throw new ErrorSync('La otra app respondió con un error (HTTP ' + respuesta.status + ').');
+    let cuerpo;
+    try { cuerpo = JSON.parse(await respuesta.text()); }
+    catch (e) { throw new ErrorSync('La otra app respondió algo inesperado. ¿Ya agregaste la acción "' + ACCION_SALIDA + '" en su script?'); }
+    if (!cuerpo || (cuerpo.exito !== true && cuerpo.ok !== true)) {
+      throw new ErrorSync('La otra app respondió: ' + ((cuerpo && (cuerpo.error || cuerpo.mensaje)) || 'sin detalle'));
+    }
+    enviados.forEach(function (s) {
+      salida.firmas[s.id] = firmaInstantanea(s);
+      const actual = salida.cola[s.id];
+      if (actual && firmaInstantanea(actual) === firmaInstantanea(s)) delete salida.cola[s.id];
+    });
+    salida.ultimoOk = ahoraISO();
+    salida.ultimoError = '';
+  } catch (e) {
+    falloAviso = true;
+    salida.ultimoError = e instanceof ErrorSync ? e.message : 'Algo falló al enviar: ' + (e && e.message ? e.message : e);
+  } finally {
+    enviandoSalida = false;
+    guardarSalida();
+    renderizarSalida();
+    if (Object.keys(salida.cola).length) programarSalida(falloAviso ? 60000 : 500); // reintenta solo
+  }
+}
+
+// Vuelve a poner en cola todas las tareas con fecha (útil al conectar la otra app por primera vez).
+function reenviarTodasLasFechas() {
+  let n = 0;
+  planPrincipales().forEach(function (r) {
+    if (fechaValida(r.fecha)) { salida.cola[r.id] = instantanea(r, 'activa', '', r.fecha); n++; }
+  });
+  guardarSalida();
+  renderizarSalida();
+  mostrarAvisoFlotante(n ? 'Se pusieron en cola ' + n + ' tarea(s) con fecha.' : 'No hay tareas con fecha para enviar.');
+  programarSalida(300);
+}
+
+function renderizarSalida() {
+  const t = document.getElementById('estadoSalidaTexto');
+  if (!t) return;
+  const n = Object.keys(salida.cola).length;
+  let estado;
+  if (!destinoListo()) estado = 'Desconectada';
+  else if (enviandoSalida) estado = 'Enviando...';
+  else if (salida.ultimoError) estado = 'Con problemas';
+  else estado = n ? 'Conectada, con envíos pendientes' : 'Conectada, todo enviado';
+  t.textContent = estado;
+  const d = document.getElementById('detalleSalida');
+  let txt = n + ' fecha(s) por enviar. ';
+  if (!destinoListo()) txt += 'Los cambios se guardan y se enviarán cuando conectes la otra app. ';
+  if (salida.ultimoOk) txt += 'Último envío: ' + new Date(salida.ultimoOk).toLocaleString('es-CL') + '. ';
+  if (salida.ultimoError) txt += salida.ultimoError;
+  d.textContent = txt.trim();
+  d.classList.toggle('texto-error', !!salida.ultimoError);
+}
+
+function iniciarSalida() {
+  const url = document.getElementById('campoDestinoUrl');
+  const clave = document.getElementById('campoDestinoClave');
+  const activo = document.getElementById('destinoActivo');
+  const aviso = document.getElementById('avisoDestino');
+  const d = meta.destino || { url: '', clave: '', activo: false };
+  url.value = d.url; clave.value = d.clave; activo.checked = !!d.activo;
+
+  document.getElementById('formDestino').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const u = url.value.trim(), c = clave.value.trim();
+    const faltas = [];
+    url.classList.remove('campo-error'); clave.classList.remove('campo-error');
+    if (activo.checked && !u) { faltas.push('Falta la dirección del script de la otra app.'); url.classList.add('campo-error'); }
+    else if (u && !urlValida(u)) { faltas.push('La dirección debe empezar con https://script.google.com/ y terminar en /exec.'); url.classList.add('campo-error'); }
+    else if (u && u === meta.url) { faltas.push('Esa es la dirección del script de Tareas. Debe ser la de la otra app.'); url.classList.add('campo-error'); }
+    if (activo.checked && !c) { faltas.push('Falta la clave de la otra app.'); clave.classList.add('campo-error'); }
+    else if (/\s/.test(c)) { faltas.push('La clave no debe tener espacios.'); clave.classList.add('campo-error'); }
+    if (faltas.length) {
+      aviso.textContent = '';
+      faltas.forEach(function (f) { const p = document.createElement('div'); p.textContent = f; aviso.appendChild(p); });
+      aviso.style.display = 'block';
+      return;
+    }
+    aviso.style.display = 'none';
+    meta.destino = { url: u, clave: c, activo: activo.checked };
+    guardarMeta();
+    salida.ultimoError = '';
+    guardarSalida();
+    renderizarSalida();
+    mostrarAvisoFlotante(activo.checked ? 'Guardado. Enviando pendientes...' : 'Guardado. El envío está desactivado.');
+    programarSalida(300);
+  });
+  document.getElementById('mostrarClaveDestino').addEventListener('change', function (e) { clave.type = e.target.checked ? 'text' : 'password'; });
+  document.getElementById('botonEnviarAhora').addEventListener('click', function () {
+    if (!destinoListo()) { mostrarAvisoFlotante('Primero guarda la dirección y la clave, y marca "Enviar fechas".'); return; }
+    salida.ultimoError = '';
+    programarSalida(0);
+  });
+  document.getElementById('botonReenviarTodo').addEventListener('click', reenviarTodasLasFechas);
+  renderizarSalida();
+  if (Object.keys(salida.cola).length) programarSalida(3000);
 }
 
 // ============================================================
@@ -1531,11 +1921,12 @@ function iniciar() {
   iniciarMatriz();
   iniciarPlanificadas();
   iniciarCategorias();
+  iniciarSalida();
 
-  window.addEventListener('online', function () { sincronizar(false); });
+  window.addEventListener('online', function () { sincronizar(false); programarSalida(500); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') sincronizar(false);
+    if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); }
   });
 
   if (!configuracionLista()) setEstadoSync('gris', 'Sin configurar. Ve a Más, Sincronización.');
