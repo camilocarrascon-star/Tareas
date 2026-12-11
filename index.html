@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#7c3aed">
+<meta name="theme-color" content="#0b0f14">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Tareas">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Tareas</title>
 <link rel="stylesheet" href="styles.css">
@@ -16,7 +18,15 @@
 <body>
 
 <header class="encabezado">
-  <h1 class="titulo">Tareas</h1>
+  <div class="marca">
+    <svg class="logo-mini" viewBox="0 0 512 512" aria-hidden="true">
+      <defs><mask id="muescasMini"><rect width="512" height="512" fill="#fff"/><circle cx="76" cy="256" r="30" fill="#000"/><circle cx="436" cy="256" r="30" fill="#000"/></mask></defs>
+      <rect x="76" y="146" width="360" height="220" rx="34" fill="#22D3EE" mask="url(#muescasMini)"/>
+      <line x1="186" y1="176" x2="186" y2="336" stroke="#0B0F14" stroke-width="12" stroke-linecap="round" stroke-dasharray="2 22"/>
+      <polyline points="262,258 296,292 360,222" fill="none" stroke="#0B0F14" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1 class="titulo">Tareas</h1>
+  </div>
   <div class="encabezado-acciones">
     <button class="boton-campana" id="botonCampana" type="button" aria-label="Alertas">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
