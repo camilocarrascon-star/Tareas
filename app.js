@@ -337,6 +337,7 @@ function renderizar() {
       (meta.lastSync ? 'Última sincronización: ' + new Date(meta.lastSync).toLocaleString('es-CL') + '.' : 'Aún no se ha sincronizado.');
   }
   renderizarRapidas();
+  renderizarFijas();
   renderizarPlanificadas();
   renderizarCategorias();
   renderizarMatriz();
@@ -933,6 +934,7 @@ function campoEdicion(valor, guardar, cancelar) {
 
 function refrescarListas() {
   renderizarRapidas(true);
+  renderizarFijas();
   renderizarPlanificadas(true);
   renderizarCategorias(true);
   renderizarMatriz();
@@ -1601,7 +1603,10 @@ function iniciarPlanificadas() {
 // Botón central +: según la pantalla, agrega directo o pregunta qué agregar.
 function accionCentral() {
   if (pantallaActual === 'Planificadas') { abrirNuevaPlanificada(); return; }
-  if (pantallaActual === 'Rapidas') { document.getElementById('campoRapida').focus(); return; }
+  if (pantallaActual === 'Rapidas') {
+    if (vistaRapidas === 'Fijas') abrirFormularioFija(null); else document.getElementById('campoRapida').focus();
+    return;
+  }
   const caja = crearHoja('¿Qué quieres agregar?');
   const a = crearEl('button', 'opcion-q');
   a.type = 'button';
@@ -1918,6 +1923,240 @@ function abrirAlertas() {
 }
 
 // ============================================================
+// Tareas fijas (repetitivas), dentro del módulo Rápidas
+//
+// No se guarda "hecha" sino la fecha del último cumplimiento (ultimoHecho).
+// Se calcula cuál es la ocurrencia vigente (la última fecha que le tocó,
+// hasta hoy). Si ultimoHecho es igual o posterior, está hecha; si no, está
+// pendiente. Así se desmarca sola al empezar el siguiente período, sin
+// depender de que la app esté abierta ni de que dos aparatos se pisen.
+// ============================================================
+let vistaRapidas = 'Rapidas';
+let renderFijasPendiente = false;
+const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+function fijasVivas() { return db.Fijas.filter(function (f) { return !f.eliminado; }).sort(porOrden); }
+function diasDeFija(f) {
+  return String(f.dias || '').split(',').map(function (x) { return parseInt(x, 10); }).filter(function (n) { return n > 0; });
+}
+function fechaDeISO(iso) { const p = iso.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12); }
+function diaSemanaISO(iso) { const d = fechaDeISO(iso).getDay(); return d === 0 ? 7 : d; } // 1 lunes ... 7 domingo
+function ultimoDiaMes(anio, mes) { return new Date(anio, mes, 0).getDate(); } // mes 1 a 12
+
+// Última fecha (hasta "hoy" inclusive) en que le tocaba a la tarea; '' si aún no hay ninguna.
+function ocurrenciaVigente(f, hoy) {
+  if (f.frecuencia === 'semanal') {
+    const dias = diasDeFija(f);
+    if (!dias.length) return '';
+    for (let i = 0; i < 7; i++) { const d = sumarDias(hoy, -i); if (dias.indexOf(diaSemanaISO(d)) >= 0) return d; }
+    return '';
+  }
+  if (f.frecuencia === 'mensual') {
+    const dia = diasDeFija(f)[0] || 1;
+    const p = hoy.split('-').map(Number);
+    let anio = p[0], mes = p[1];
+    for (let k = 0; k < 2; k++) {
+      const d = Math.min(dia, ultimoDiaMes(anio, mes));
+      const iso = anio + '-' + pad2(mes) + '-' + pad2(d);
+      if (iso <= hoy) return iso;
+      mes--; if (mes === 0) { mes = 12; anio--; }
+    }
+    return '';
+  }
+  return hoy; // diaria
+}
+
+// Próxima fecha (desde mañana) en que le toca; sirve para decirlo en pantalla.
+function proximaOcurrencia(f, hoy) {
+  for (let i = 1; i <= 62; i++) {
+    const d = sumarDias(hoy, i);
+    if (ocurrenciaVigente(f, d) === d) return d;
+  }
+  return '';
+}
+
+// Estado de hoy: 'hecha' | 'pendiente' (le toca o quedó sin hacer) | 'espera' (aún no le toca).
+function estadoFija(f, hoy) {
+  const occ = ocurrenciaVigente(f, hoy);
+  if (!occ || occ < (f.desde || '')) return { estado: 'espera', occ: '' };
+  if (f.ultimoHecho && f.ultimoHecho >= occ) return { estado: 'hecha', occ: occ };
+  return { estado: 'pendiente', occ: occ };
+}
+
+function textoFrecuencia(f) {
+  if (f.frecuencia === 'semanal') return diasDeFija(f).map(function (n) { return DIAS_CORTOS[n - 1]; }).join(', ');
+  if (f.frecuencia === 'mensual') return 'Día ' + (diasDeFija(f)[0] || 1) + ' de cada mes';
+  return 'Todos los días';
+}
+
+function agregarFija(d) {
+  const orden = fijasVivas().reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
+  return guardarRegistro('Fijas', {
+    id: nuevoId('fij'), texto: d.texto, frecuencia: d.frecuencia, dias: d.dias, desde: hoyISO(),
+    ultimoHecho: '', orden: orden, eliminado: 0
+  });
+}
+
+function alternarFija(id) {
+  const f = buscar('Fijas', id);
+  if (!f) return;
+  const e = estadoFija(f, hoyISO());
+  if (e.estado === 'hecha') guardarRegistro('Fijas', Object.assign({}, f, { ultimoHecho: '' }));
+  else guardarRegistro('Fijas', Object.assign({}, f, { ultimoHecho: hoyISO() }));
+  renderizarFijas();
+}
+
+function pedirBorrarFija(id) {
+  const f = buscar('Fijas', id);
+  if (!f) return;
+  confirmarBorrado('¿Borrar esta tarea fija?', '"' + f.texto + '" dejará de repetirse.', 'Borrar', function () {
+    const copia = Object.assign({}, f);
+    borrarRegistro('Fijas', id);
+    renderizarFijas();
+    mostrarAvisoFlotante('Tarea fija borrada', 'Deshacer', function () { restaurarRegistros('Fijas', [copia]); });
+  });
+}
+
+function abrirFormularioFija(f) {
+  const caja = crearHoja(f ? 'Editar tarea fija' : 'Nueva tarea fija');
+  const form = crearEl('form');
+  form.noValidate = true;
+  const campo = crearEl('input'); campo.type = 'text'; campo.placeholder = 'Qué se repite'; campo.setAttribute('enterkeyhint', 'done');
+  const sel = crearEl('select');
+  [['diaria', 'Todos los días'], ['semanal', 'Semanal (elegir días)'], ['mensual', 'Mensual (día del mes)']].forEach(function (o) {
+    const op = crearEl('option', '', o[1]); op.value = o[0]; sel.appendChild(op);
+  });
+  // Días de la semana
+  const bloqueSem = crearEl('div', 'dias-semana');
+  const marcados = {};
+  DIAS_CORTOS.forEach(function (n, i) {
+    const b = crearEl('button', 'dia-boton', n[0] === 'M' && n === 'Mié' ? 'X' : n[0]);
+    b.type = 'button';
+    b.setAttribute('aria-label', n);
+    b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', function () {
+      marcados[i + 1] = !marcados[i + 1];
+      b.classList.toggle('marcado', !!marcados[i + 1]);
+      b.setAttribute('aria-pressed', marcados[i + 1] ? 'true' : 'false');
+      aviso.style.display = 'none';
+    });
+    bloqueSem.appendChild(b);
+  });
+  // Día del mes
+  const dia = crearEl('select');
+  for (let i = 1; i <= 31; i++) { const op = crearEl('option', '', String(i)); op.value = String(i); dia.appendChild(op); }
+  const bloqueMes = crearEl('div');
+  bloqueMes.appendChild(crearEl('label', '', 'Día del mes'));
+  bloqueMes.appendChild(dia);
+  bloqueMes.appendChild(crearEl('p', 'ayuda', 'Si el mes no tiene ese día (por ejemplo 31 en febrero), toca el último día del mes.'));
+  const bloqueSemTodo = crearEl('div');
+  bloqueSemTodo.appendChild(crearEl('label', '', 'Días'));
+  bloqueSemTodo.appendChild(bloqueSem);
+
+  if (f) {
+    campo.value = f.texto; sel.value = f.frecuencia || 'diaria';
+    if (f.frecuencia === 'semanal') diasDeFija(f).forEach(function (n) { marcados[n] = true; });
+    if (f.frecuencia === 'mensual') dia.value = String(diasDeFija(f)[0] || 1);
+    DIAS_CORTOS.forEach(function (n, i) { if (marcados[i + 1]) { bloqueSem.children[i].classList.add('marcado'); bloqueSem.children[i].setAttribute('aria-pressed', 'true'); } });
+  }
+  function actualizarBloques() {
+    bloqueSemTodo.style.display = sel.value === 'semanal' ? 'block' : 'none';
+    bloqueMes.style.display = sel.value === 'mensual' ? 'block' : 'none';
+  }
+  sel.addEventListener('change', actualizarBloques);
+  actualizarBloques();
+
+  const aviso = crearEl('div', 'aviso-formulario'); aviso.style.display = 'none';
+  const guardar = crearEl('button', 'boton-principal', f ? 'Guardar cambios' : 'Guardar tarea fija'); guardar.type = 'submit';
+  form.appendChild(crearEl('label', '', 'Tarea')); form.appendChild(campo);
+  form.appendChild(crearEl('label', '', 'Se repite')); form.appendChild(sel);
+  form.appendChild(bloqueSemTodo); form.appendChild(bloqueMes);
+  form.appendChild(aviso); form.appendChild(guardar);
+  campo.addEventListener('input', function () { aviso.style.display = 'none'; campo.classList.remove('campo-error'); });
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const t = campo.value.trim();
+    let error = '';
+    let dias = '';
+    if (!t) { error = 'Falta el texto de la tarea.'; campo.classList.add('campo-error'); }
+    if (sel.value === 'semanal') {
+      const lista = Object.keys(marcados).filter(function (k) { return marcados[k]; }).map(Number).sort();
+      if (!lista.length && !error) error = 'Elige al menos un día de la semana.';
+      dias = lista.join(',');
+    } else if (sel.value === 'mensual') dias = dia.value;
+    if (error) { aviso.textContent = error; aviso.style.display = 'block'; if (!t) campo.focus(); return; }
+    if (f) {
+      const previo = buscar('Fijas', f.id);
+      const cambioPauta = previo.frecuencia !== sel.value || previo.dias !== dias;
+      // Si cambia la pauta, vuelve a contar desde hoy para no marcarla como atrasada de golpe.
+      guardarRegistro('Fijas', Object.assign({}, previo, { texto: t, frecuencia: sel.value, dias: dias }, cambioPauta ? { desde: hoyISO(), ultimoHecho: '' } : {}));
+    } else agregarFija({ texto: t, frecuencia: sel.value, dias: dias });
+    cerrarHoja();
+    renderizarFijas();
+  });
+  caja.appendChild(form);
+  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cancelar', '', cerrarHoja));
+  setTimeout(function () { campo.focus(); }, 50);
+}
+
+function renderizarFijas() {
+  const cont = document.getElementById('listaFijas');
+  if (!cont) return;
+  cont.textContent = '';
+  const hoy = hoyISO();
+  const lista = fijasVivas().map(function (f) { return { f: f, e: estadoFija(f, hoy) }; });
+  const peso = { pendiente: 0, espera: 1, hecha: 2 };
+  lista.sort(function (x, y) { return peso[x.e.estado] - peso[y.e.estado] || porOrden(x.f, y.f); });
+  if (!lista.length) {
+    cont.appendChild(crearEl('p', 'texto-suave vacio', 'Aún no hay tareas fijas. Aprieta "Nueva" para crear una que se repita.'));
+    return;
+  }
+  lista.forEach(function (x) {
+    const f = x.f, hecha = x.e.estado === 'hecha';
+    const fila = crearEl('div', 'fila fila-fija' + (hecha ? ' hecha' : ''));
+    const c = crearEl('button', 'casilla' + (hecha ? ' marcada' : ''));
+    c.type = 'button';
+    c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', hecha ? 'true' : 'false');
+    c.setAttribute('aria-label', hecha ? 'Marcar como pendiente' : 'Marcar como hecha');
+    if (hecha) c.textContent = '✓';
+    c.addEventListener('click', function () { alternarFija(f.id); });
+    fila.appendChild(c);
+    const cuerpo = crearEl('div', 'cuerpo-fija');
+    cuerpo.appendChild(crearEl('span', 'texto-tarea', f.texto));
+    const chips = crearEl('div', 'meta-resumen');
+    chips.appendChild(crearEl('span', 'chip vacio', textoFrecuencia(f)));
+    let estado;
+    if (x.e.estado === 'pendiente') estado = x.e.occ === hoy ? 'Toca hoy' : 'Pendiente desde ' + textoFecha(x.e.occ).toLowerCase();
+    else if (x.e.estado === 'hecha') estado = 'Hecha · próxima ' + (f.frecuencia === 'diaria' ? 'mañana' : textoFecha(proximaOcurrencia(f, hoy)).toLowerCase());
+    else estado = 'Próxima ' + textoFecha(proximaOcurrencia(f, hoy)).toLowerCase();
+    chips.appendChild(crearEl('span', 'chip chip-fecha' + (x.e.estado === 'pendiente' ? (x.e.occ === hoy ? ' hoy' : ' atrasada') : ' vacio'), estado));
+    cuerpo.appendChild(chips);
+    fila.appendChild(cuerpo);
+    const acc = crearEl('div', 'acciones');
+    acc.appendChild(botonIcono('', 'Editar', '✎', function () { abrirFormularioFija(f); }));
+    acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarFija(f.id); }));
+    fila.appendChild(acc);
+    cont.appendChild(fila);
+  });
+}
+
+function mostrarVistaRapidas(vista) {
+  vistaRapidas = vista;
+  document.getElementById('vistaRapidasLista').style.display = vista === 'Rapidas' ? 'block' : 'none';
+  document.getElementById('vistaFijas').style.display = vista === 'Fijas' ? 'block' : 'none';
+  document.getElementById('pestanaRapidasLista').classList.toggle('activa', vista === 'Rapidas');
+  document.getElementById('pestanaFijas').classList.toggle('activa', vista === 'Fijas');
+  if (vista === 'Fijas') renderizarFijas();
+}
+
+function iniciarFijas() {
+  document.getElementById('pestanaRapidasLista').addEventListener('click', function () { mostrarVistaRapidas('Rapidas'); });
+  document.getElementById('pestanaFijas').addEventListener('click', function () { mostrarVistaRapidas('Fijas'); });
+  document.getElementById('botonNuevaFija').addEventListener('click', function () { abrirFormularioFija(null); });
+  renderizarFijas();
+}
+
+// ============================================================
 // Service worker y actualización automática
 // ============================================================
 let recargaPendiente = false;
@@ -2014,11 +2253,12 @@ function iniciar() {
   iniciarPlanificadas();
   iniciarCategorias();
   iniciarSalida();
+  iniciarFijas();
 
   window.addEventListener('online', function () { sincronizar(false); programarSalida(500); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); renderizarResumen(); }
+    if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); renderizarResumen(); renderizarFijas(); }
   });
 
   if (!configuracionLista()) setEstadoSync('gris', 'Sin configurar. Ve a Más, Sincronización.');
