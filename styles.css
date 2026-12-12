@@ -296,3 +296,17 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .hoja-acciones .boton-peligro { background: var(--error); color: #fff; }
 .hoja-sub { color: var(--texto-suave); font-size: 14px; margin: -4px 0 12px; overflow-wrap: anywhere; }
 .texto-error { color: var(--error); }
+
+/* ---------- Resumen de Inicio ---------- */
+.bloque-resumen h2 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 6px; font-size: 16px; }
+.contador-resumen { background: var(--acento-suave); color: var(--acento); border-radius: 999px; min-width: 26px; padding: 2px 8px; text-align: center; font-size: 13px; }
+.resumen-atrasadas { border-left: 5px solid var(--error); }
+.resumen-atrasadas .contador-resumen { background: var(--error-fondo); color: #7f1d1d; }
+.resumen-hoy { border-left: 5px solid var(--cyan); }
+.resumen-proximas { border-left: 5px solid var(--borde); }
+.cuerpo-resumen { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; font: inherit; color: inherit; display: flex; flex-direction: column; gap: 4px; }
+.meta-resumen { display: flex; flex-wrap: wrap; gap: 4px; }
+.fecha-resumen { flex: 0 0 auto; font-size: 13px; color: var(--texto-suave); font-weight: 600; }
+.fecha-resumen.atrasada { color: var(--error); }
+.pie-resumen { text-align: center; margin: 6px 0 14px; }
+.subtitulo-alerta { font-size: 13px; font-weight: 700; color: var(--texto-suave); margin: 8px 0 4px; text-transform: uppercase; }
