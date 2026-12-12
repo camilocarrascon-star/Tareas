@@ -59,6 +59,18 @@
 
   <!-- TAREAS RÁPIDAS -->
   <section class="pantalla" id="pantallaRapidas" style="display:none;">
+    <div class="pestanas" role="tablist">
+      <button type="button" class="pestana activa" id="pestanaRapidasLista" data-vista="Rapidas">Rápidas</button>
+      <button type="button" class="pestana" id="pestanaFijas" data-vista="Fijas">Fijas</button>
+    </div>
+    <div id="vistaFijas" style="display:none;">
+      <div class="barra-planificadas">
+        <p class="texto-suave" style="margin:0;">Se repiten solas: se desmarcan al empezar su próximo período.</p>
+        <button type="button" class="boton-agregar" id="botonNuevaFija">Nueva</button>
+      </div>
+      <div class="tarjeta lista" id="listaFijas"></div>
+    </div>
+    <div id="vistaRapidasLista">
     <form class="form-agregar" id="formRapida" novalidate>
       <input type="text" id="campoRapida" placeholder="Nueva tarea rápida" autocomplete="off" enterkeyhint="done">
       <button type="submit" class="boton-agregar">Agregar</button>
@@ -68,6 +80,7 @@
       <button type="button" class="boton-texto" id="botonOrden">Ordenar</button>
     </div>
     <div class="tarjeta lista" id="listaRapidas"></div>
+    </div>
   </section>
 
   <!-- PLANIFICADAS -->
