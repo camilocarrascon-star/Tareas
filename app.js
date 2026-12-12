@@ -934,7 +934,7 @@ function campoEdicion(valor, guardar, cancelar) {
 
 function refrescarListas() {
   renderizarRapidas(true);
-  renderizarFijas();
+  renderizarFijas(true);
   renderizarPlanificadas(true);
   renderizarCategorias(true);
   renderizarMatriz();
@@ -1935,7 +1935,8 @@ let vistaRapidas = 'Rapidas';
 let renderFijasPendiente = false;
 const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
-function fijasVivas() { return db.Fijas.filter(function (f) { return !f.eliminado; }).sort(porOrden); }
+function fijasVivas() { return db.Fijas.filter(function (f) { return !f.eliminado && !f.padreId; }).sort(porOrden); }
+function subtareasFija(id) { return db.Fijas.filter(function (f) { return !f.eliminado && f.padreId === id; }).sort(porOrden); }
 function diasDeFija(f) {
   return String(f.dias || '').split(',').map(function (x) { return parseInt(x, 10); }).filter(function (n) { return n > 0; });
 }
@@ -1978,7 +1979,11 @@ function proximaOcurrencia(f, hoy) {
 // Estado de hoy: 'hecha' | 'pendiente' (le toca o quedó sin hacer) | 'espera' (aún no le toca).
 function estadoFija(f, hoy) {
   const occ = ocurrenciaVigente(f, hoy);
-  if (!occ || occ < (f.desde || '')) return { estado: 'espera', occ: '' };
+  if (!occ || occ < (f.desde || '')) {
+    // Aún no le toca: si ya se marcó desde que se creó, se muestra como hecha hasta su primera vez.
+    if (f.ultimoHecho && f.ultimoHecho >= (f.desde || '')) return { estado: 'hecha', occ: '' };
+    return { estado: 'espera', occ: '' };
+  }
   if (f.ultimoHecho && f.ultimoHecho >= occ) return { estado: 'hecha', occ: occ };
   return { estado: 'pendiente', occ: occ };
 }
@@ -1989,11 +1994,36 @@ function textoFrecuencia(f) {
   return 'Todos los días';
 }
 
+// Las subtareas repiten junto con su tarea: están hechas si se marcaron desde el inicio del período vigente.
+function subtareaFijaHecha(s, padre, hoy) {
+  const e = estadoFija(padre, hoy);
+  const ref = e.occ || padre.desde || '';
+  return !!(s.ultimoHecho && s.ultimoHecho >= ref);
+}
+
+function agregarSubtareaFija(texto, padreId) {
+  texto = String(texto || '').trim();
+  if (!texto) return false;
+  fijarPlegada(padreId, false);
+  const orden = subtareasFija(padreId).reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
+  guardarRegistro('Fijas', { id: nuevoId('fij'), texto: texto, frecuencia: '', dias: '', desde: '', ultimoHecho: '', orden: orden, eliminado: 0, padreId: padreId });
+  return true;
+}
+
+function alternarSubtareaFija(id) {
+  const s = buscar('Fijas', id);
+  const padre = s && buscar('Fijas', s.padreId);
+  if (!s || !padre) return;
+  const hecha = subtareaFijaHecha(s, padre, hoyISO());
+  guardarRegistro('Fijas', Object.assign({}, s, { ultimoHecho: hecha ? '' : hoyISO() }));
+  renderizarFijas(true);
+}
+
 function agregarFija(d) {
   const orden = fijasVivas().reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
   return guardarRegistro('Fijas', {
     id: nuevoId('fij'), texto: d.texto, frecuencia: d.frecuencia, dias: d.dias, desde: hoyISO(),
-    ultimoHecho: '', orden: orden, eliminado: 0
+    ultimoHecho: '', orden: orden, eliminado: 0, padreId: ''
   });
 }
 
@@ -2003,18 +2033,22 @@ function alternarFija(id) {
   const e = estadoFija(f, hoyISO());
   if (e.estado === 'hecha') guardarRegistro('Fijas', Object.assign({}, f, { ultimoHecho: '' }));
   else guardarRegistro('Fijas', Object.assign({}, f, { ultimoHecho: hoyISO() }));
-  renderizarFijas();
+  renderizarFijas(true);
 }
 
 function pedirBorrarFija(id) {
   const f = buscar('Fijas', id);
   if (!f) return;
-  confirmarBorrado('¿Borrar esta tarea fija?', '"' + f.texto + '" dejará de repetirse.', 'Borrar', function () {
-    const copia = Object.assign({}, f);
-    borrarRegistro('Fijas', id);
-    renderizarFijas();
-    mostrarAvisoFlotante('Tarea fija borrada', 'Deshacer', function () { restaurarRegistros('Fijas', [copia]); });
-  });
+  const subs = f.padreId ? [] : subtareasFija(id);
+  confirmarBorrado(f.padreId ? '¿Borrar esta subtarea?' : '¿Borrar esta tarea fija?',
+    f.padreId ? '"' + f.texto + '"' : '"' + f.texto + '" dejará de repetirse' + (subs.length ? ', con sus ' + subs.length + ' subtarea(s).' : '.'),
+    'Borrar', function () {
+      const afectadas = [f].concat(subs);
+      const copias = afectadas.map(function (x) { return Object.assign({}, x); });
+      afectadas.forEach(function (x) { borrarRegistro('Fijas', x.id); });
+      renderizarFijas(true);
+      mostrarAvisoFlotante(f.padreId ? 'Subtarea borrada' : 'Tarea fija borrada', 'Deshacer', function () { restaurarRegistros('Fijas', copias); });
+    });
 }
 
 function abrirFormularioFija(f) {
@@ -2090,18 +2124,23 @@ function abrirFormularioFija(f) {
       const cambioPauta = previo.frecuencia !== sel.value || previo.dias !== dias;
       // Si cambia la pauta, vuelve a contar desde hoy para no marcarla como atrasada de golpe.
       guardarRegistro('Fijas', Object.assign({}, previo, { texto: t, frecuencia: sel.value, dias: dias }, cambioPauta ? { desde: hoyISO(), ultimoHecho: '' } : {}));
+      if (cambioPauta) subtareasFija(f.id).forEach(function (s) { guardarRegistro('Fijas', Object.assign({}, s, { ultimoHecho: '' })); });
     } else agregarFija({ texto: t, frecuencia: sel.value, dias: dias });
     cerrarHoja();
-    renderizarFijas();
+    renderizarFijas(true);
   });
   caja.appendChild(form);
   caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cancelar', '', cerrarHoja));
   setTimeout(function () { campo.focus(); }, 50);
 }
 
-function renderizarFijas() {
+let subtareaFijaDe = null;
+
+function renderizarFijas(forzar) {
   const cont = document.getElementById('listaFijas');
   if (!cont) return;
+  if (!forzar && hayEntradaActivaEn('listaFijas')) { renderFijasPendiente = true; return; }
+  renderFijasPendiente = false;
   cont.textContent = '';
   const hoy = hoyISO();
   const lista = fijasVivas().map(function (f) { return { f: f, e: estadoFija(f, hoy) }; });
@@ -2113,6 +2152,8 @@ function renderizarFijas() {
   }
   lista.forEach(function (x) {
     const f = x.f, hecha = x.e.estado === 'hecha';
+    const subs = subtareasFija(f.id);
+    const bloque = crearEl('div', 'bloque-tarea');
     const fila = crearEl('div', 'fila fila-fija' + (hecha ? ' hecha' : ''));
     const c = crearEl('button', 'casilla' + (hecha ? ' marcada' : ''));
     c.type = 'button';
@@ -2130,14 +2171,70 @@ function renderizarFijas() {
     else if (x.e.estado === 'hecha') estado = 'Hecha · próxima ' + (f.frecuencia === 'diaria' ? 'mañana' : textoFecha(proximaOcurrencia(f, hoy)).toLowerCase());
     else estado = 'Próxima ' + textoFecha(proximaOcurrencia(f, hoy)).toLowerCase();
     chips.appendChild(crearEl('span', 'chip chip-fecha' + (x.e.estado === 'pendiente' ? (x.e.occ === hoy ? ' hoy' : ' atrasada') : ' vacio'), estado));
+    if (subs.length) {
+      const hechas = subs.filter(function (s) { return subtareaFijaHecha(s, f, hoy); }).length;
+      chips.appendChild(crearEl('span', 'chip vacio', hechas + '/' + subs.length + ' subtareas'));
+    }
     cuerpo.appendChild(chips);
     fila.appendChild(cuerpo);
     const acc = crearEl('div', 'acciones');
+    if (subs.length) acc.appendChild(botonPlegar(f.id, subs.length, function () { renderizarFijas(true); }));
+    acc.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+      fijarPlegada(f.id, false);
+      subtareaFijaDe = subtareaFijaDe === f.id ? null : f.id;
+      renderizarFijas(true);
+    }));
     acc.appendChild(botonIcono('', 'Editar', '✎', function () { abrirFormularioFija(f); }));
     acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarFija(f.id); }));
     fila.appendChild(acc);
-    cont.appendChild(fila);
+    bloque.appendChild(fila);
+    if ((subs.length && !estaPlegada(f.id)) || subtareaFijaDe === f.id) {
+      const sc = crearEl('div', 'subtareas');
+      subs.forEach(function (s) { sc.appendChild(filaSubtareaFija(s, f, hoy)); });
+      if (subtareaFijaDe === f.id) sc.appendChild(formularioSubtareaFija(f.id));
+      bloque.appendChild(sc);
+    }
+    cont.appendChild(bloque);
   });
+}
+
+function filaSubtareaFija(s, padre, hoy) {
+  const hecha = subtareaFijaHecha(s, padre, hoy);
+  const fila = crearEl('div', 'fila' + (hecha ? ' hecha' : ''));
+  const c = crearEl('button', 'casilla' + (hecha ? ' marcada' : ''));
+  c.type = 'button';
+  c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', hecha ? 'true' : 'false');
+  c.setAttribute('aria-label', hecha ? 'Marcar como pendiente' : 'Marcar como hecha');
+  if (hecha) c.textContent = '✓';
+  c.addEventListener('click', function () { alternarSubtareaFija(s.id); });
+  fila.appendChild(c);
+  fila.appendChild(crearEl('span', 'texto-tarea', s.texto));
+  const acc = crearEl('div', 'acciones');
+  acc.appendChild(botonIcono('', 'Editar', '✎', function () {
+    abrirFormularioTexto({ titulo: 'Editar subtarea', hoja: 'Fijas', id: s.id, campo: 'texto', conCuadrante: false });
+  }));
+  acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarFija(s.id); }));
+  fila.appendChild(acc);
+  return fila;
+}
+
+function formularioSubtareaFija(padreId) {
+  const f = crearEl('form', 'fila fila-nueva');
+  f.noValidate = true;
+  const campo = crearEl('input', 'campo-edicion');
+  campo.type = 'text'; campo.placeholder = 'Nueva subtarea'; campo.setAttribute('enterkeyhint', 'done');
+  const agregar = crearEl('button', 'boton-mini', 'Agregar'); agregar.type = 'submit';
+  const cerrar = crearEl('button', 'boton-mini suave', 'Cerrar'); cerrar.type = 'button';
+  cerrar.addEventListener('click', function () { subtareaFijaDe = null; renderizarFijas(true); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (agregarSubtareaFija(campo.value, padreId)) renderizarFijas(true);
+    else { campo.classList.add('campo-error'); campo.placeholder = 'Escribe la subtarea'; }
+  });
+  campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaFijaDe = null; renderizarFijas(true); } });
+  f.appendChild(campo); f.appendChild(agregar); f.appendChild(cerrar);
+  setTimeout(function () { campo.focus(); }, 0);
+  return f;
 }
 
 function mostrarVistaRapidas(vista) {
@@ -2146,14 +2243,17 @@ function mostrarVistaRapidas(vista) {
   document.getElementById('vistaFijas').style.display = vista === 'Fijas' ? 'block' : 'none';
   document.getElementById('pestanaRapidasLista').classList.toggle('activa', vista === 'Rapidas');
   document.getElementById('pestanaFijas').classList.toggle('activa', vista === 'Fijas');
-  if (vista === 'Fijas') renderizarFijas();
+  if (vista === 'Fijas') renderizarFijas(true);
 }
 
 function iniciarFijas() {
   document.getElementById('pestanaRapidasLista').addEventListener('click', function () { mostrarVistaRapidas('Rapidas'); });
   document.getElementById('pestanaFijas').addEventListener('click', function () { mostrarVistaRapidas('Fijas'); });
   document.getElementById('botonNuevaFija').addEventListener('click', function () { abrirFormularioFija(null); });
-  renderizarFijas();
+  document.addEventListener('focusout', function () {
+    setTimeout(function () { if (renderFijasPendiente && !hayEntradaActivaEn('listaFijas')) renderizarFijas(true); }, 50);
+  });
+  renderizarFijas(true);
 }
 
 // ============================================================
