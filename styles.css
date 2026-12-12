@@ -310,3 +310,10 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .fecha-resumen.atrasada { color: var(--error); }
 .pie-resumen { text-align: center; margin: 6px 0 14px; }
 .subtitulo-alerta { font-size: 13px; font-weight: 700; color: var(--texto-suave); margin: 8px 0 4px; text-transform: uppercase; }
+
+/* ---------- Tareas fijas ---------- */
+.fila-fija { align-items: flex-start; }
+.cuerpo-fija { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dias-semana { display: flex; gap: 6px; margin-bottom: 10px; }
+.dia-boton { flex: 1; height: 42px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; color: var(--texto); font-size: 15px; font-weight: 700; }
+.dia-boton.marcado { background: var(--negro); border-color: var(--negro); color: var(--cyan); }
