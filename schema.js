@@ -11,8 +11,8 @@ const SCHEMA = {
   Tareas: ['id', 'descripcion', 'categoriaId', 'fecha', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante'],
   // Tareas fijas (repetitivas). frecuencia: diaria | semanal | mensual.
   // dias: semanal = números separados por coma (1 lunes ... 7 domingo); mensual = día del mes.
-  // desde y ultimoHecho son fechas AAAA-MM-DD.
-  Fijas: ['id', 'texto', 'frecuencia', 'dias', 'desde', 'ultimoHecho', 'orden', 'updatedAt', 'eliminado'],
+  // desde y ultimoHecho son fechas AAAA-MM-DD. Las subtareas llevan padreId y repiten con su tarea.
+  Fijas: ['id', 'texto', 'frecuencia', 'dias', 'desde', 'ultimoHecho', 'orden', 'updatedAt', 'eliminado', 'padreId'],
   Config: ['clave', 'valor', 'updatedAt']
 };
 
