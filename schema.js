@@ -9,6 +9,10 @@ const SCHEMA = {
   Rapidas: ['id', 'texto', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante'],
   CategoriasTareas: ['id', 'nombre', 'orden', 'updatedAt', 'eliminado', 'color'],
   Tareas: ['id', 'descripcion', 'categoriaId', 'fecha', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante'],
+  // Tareas fijas (repetitivas). frecuencia: diaria | semanal | mensual.
+  // dias: semanal = números separados por coma (1 lunes ... 7 domingo); mensual = día del mes.
+  // desde y ultimoHecho son fechas AAAA-MM-DD.
+  Fijas: ['id', 'texto', 'frecuencia', 'dias', 'desde', 'ultimoHecho', 'orden', 'updatedAt', 'eliminado'],
   Config: ['clave', 'valor', 'updatedAt']
 };
 
@@ -17,6 +21,7 @@ const CLAVE_DE = {
   Rapidas: 'id',
   CategoriasTareas: 'id',
   Tareas: 'id',
+  Fijas: 'id',
   Config: 'clave'
 };
 
