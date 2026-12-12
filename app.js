@@ -327,11 +327,6 @@ function renderizar() {
     av.textContent = estadoSync === 'rojo' ? 'Sincronización con problemas: ' + mensajeSync : '';
   }
   // Resumen simple (se reemplaza cuando se construya Inicio)
-  const res = document.getElementById('resumenDatos');
-  if (res) {
-    const vivas = function (h) { return db[h].filter(function (r) { return !r.eliminado; }).length; };
-    res.textContent = 'En este aparato: ' + vivas('Rapidas') + ' tareas rápidas, ' + vivas('Tareas') + ' planificadas, ' + vivas('CategoriasTareas') + ' categorías.';
-  }
   // Configuración
   const t = document.getElementById('estadoSyncTexto');
   if (t) t.textContent = mensajeSync;
@@ -345,6 +340,7 @@ function renderizar() {
   renderizarPlanificadas();
   renderizarCategorias();
   renderizarMatriz();
+  renderizarResumen();
   renderizarSalida();
 }
 
@@ -940,6 +936,7 @@ function refrescarListas() {
   renderizarPlanificadas(true);
   renderizarCategorias(true);
   renderizarMatriz();
+  renderizarResumen();
 }
 
 function restaurarRegistros(hoja, copias) {
@@ -1824,6 +1821,103 @@ function iniciarSalida() {
 }
 
 // ============================================================
+// Resumen de Inicio y alertas (campana)
+// ============================================================
+// Reúne las tareas planificadas pendientes con fecha en tres grupos.
+function gruposResumen() {
+  const hoy = hoyISO(), limite = sumarDias(hoy, 7);
+  const g = { atrasadas: [], hoy: [], proximas: [] };
+  planPrincipales().forEach(function (r) {
+    if (r.hecho || !fechaValida(r.fecha)) return;
+    if (r.fecha < hoy) g.atrasadas.push(r);
+    else if (r.fecha === hoy) g.hoy.push(r);
+    else if (r.fecha <= limite) g.proximas.push(r);
+  });
+  [g.atrasadas, g.hoy, g.proximas].forEach(function (l) { l.sort(porFecha); });
+  return g;
+}
+
+function filaResumen(r) {
+  const q = cuadranteValido(r.cuadrante);
+  const fila = crearEl('div', 'fila fila-resumen');
+  const c = crearEl('button', 'casilla');
+  c.type = 'button';
+  c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', 'false'); c.setAttribute('aria-label', 'Marcar como hecha');
+  c.addEventListener('click', function () {
+    cambiarCampoPlan(r.id, { hecho: 1 });
+    mostrarAvisoFlotante('Tarea completada', 'Deshacer', function () { cambiarCampoPlan(r.id, { hecho: 0 }); });
+  });
+  fila.appendChild(c);
+  const cuerpo = crearEl('button', 'cuerpo-resumen');
+  cuerpo.type = 'button';
+  cuerpo.setAttribute('aria-label', 'Editar ' + r.descripcion);
+  cuerpo.appendChild(crearEl('span', 'texto-tarea', r.descripcion));
+  const meta1 = crearEl('span', 'meta-resumen');
+  const subs = subtareasPlan(r.id);
+  if (q) { const p = crearEl('span', 'chip chip-q q-' + q); p.appendChild(crearEl('span', 'punto-mini')); p.appendChild(document.createTextNode(datosCuadrante(q).nombre)); meta1.appendChild(p); }
+  const nomCat = nombreCategoria(r.categoriaId);
+  if (nomCat) meta1.appendChild(crearEl('span', 'chip chip-cat con-color ' + claseCategoria(r.categoriaId), nomCat));
+  if (subs.length) meta1.appendChild(crearEl('span', 'chip vacio', subs.filter(function (s) { return s.hecho; }).length + '/' + subs.length + ' subtareas'));
+  if (meta1.childNodes.length) cuerpo.appendChild(meta1);
+  cuerpo.addEventListener('click', function () { abrirFormularioPlan(r); });
+  fila.appendChild(cuerpo);
+  fila.appendChild(crearEl('span', 'fecha-resumen' + (r.fecha < hoyISO() ? ' atrasada' : ''), textoFecha(r.fecha)));
+  return fila;
+}
+
+function bloqueResumen(titulo, lista, clase, vacio) {
+  const t = crearEl('div', 'tarjeta bloque-resumen ' + clase);
+  const h = crearEl('h2', '', titulo);
+  h.appendChild(crearEl('span', 'contador-resumen', String(lista.length)));
+  t.appendChild(h);
+  if (!lista.length) t.appendChild(crearEl('p', 'texto-suave', vacio));
+  lista.forEach(function (r) { t.appendChild(filaResumen(r)); });
+  return t;
+}
+
+function renderizarResumen() {
+  const g = gruposResumen();
+  const aviso = g.atrasadas.length + g.hoy.length;
+  const ins = document.getElementById('insigniaCampana');
+  if (ins) { ins.textContent = aviso > 99 ? '99+' : String(aviso); ins.style.display = aviso ? 'flex' : 'none'; }
+  const cont = document.getElementById('resumenContenido');
+  if (!cont) return;
+  cont.textContent = '';
+  const sinFecha = planPrincipales().filter(function (r) { return !r.hecho && !fechaValida(r.fecha); }).length;
+  const rapidas = rapidasVivas().filter(function (r) { return !r.padreId && !r.hecho; }).length;
+  cont.appendChild(bloqueResumen('Atrasadas', g.atrasadas, 'resumen-atrasadas', 'Nada atrasado.'));
+  cont.appendChild(bloqueResumen('Hoy', g.hoy, 'resumen-hoy', 'Nada para hoy.'));
+  cont.appendChild(bloqueResumen('Próximos 7 días', g.proximas, 'resumen-proximas', 'Nada en los próximos 7 días.'));
+  cont.appendChild(crearEl('p', 'texto-suave pie-resumen',
+    rapidas + ' tarea(s) rápida(s) pendiente(s) · ' + sinFecha + ' planificada(s) sin fecha'));
+}
+
+// Campana: lista lo atrasado y lo de hoy.
+function abrirAlertas() {
+  const g = gruposResumen();
+  const total = g.atrasadas.length + g.hoy.length;
+  const caja = crearHoja('Alertas', total ? total + ' tarea(s) requieren atención' : 'Todo al día');
+  [['Atrasadas', g.atrasadas], ['Hoy', g.hoy]].forEach(function (par) {
+    if (!par[1].length) return;
+    caja.appendChild(crearEl('div', 'subtitulo-alerta', par[0]));
+    par[1].forEach(function (r) {
+      const b = crearEl('button', 'opcion-q');
+      b.type = 'button';
+      const s = crearEl('span');
+      s.appendChild(crearEl('b', '', r.descripcion));
+      s.appendChild(crearEl('small', '', textoFecha(r.fecha)));
+      b.appendChild(s);
+      b.addEventListener('click', function () { cerrarHoja(); irA('Inicio'); mostrarVistaInicio('Resumen'); });
+      caja.appendChild(b);
+    });
+  });
+  const acc = crearEl('div', 'hoja-acciones');
+  if (total) acc.appendChild(botonHoja('Ver resumen', '', function () { cerrarHoja(); irA('Inicio'); mostrarVistaInicio('Resumen'); }));
+  acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
+  caja.appendChild(acc);
+}
+
+// ============================================================
 // Service worker y actualización automática
 // ============================================================
 let recargaPendiente = false;
@@ -1908,9 +2002,7 @@ function iniciar() {
     b.addEventListener('click', function () { irA(b.getAttribute('data-pantalla')); });
   });
   document.getElementById('botonAgregar').addEventListener('click', accionCentral);
-  document.getElementById('botonCampana').addEventListener('click', function () {
-    mostrarAvisoFlotante('Las alertas se activan junto con la pantalla de Inicio.');
-  });
+  document.getElementById('botonCampana').addEventListener('click', abrirAlertas);
   document.getElementById('puntoSync').addEventListener('click', function () {
     mostrarAvisoFlotante(mensajeSync);
   });
@@ -1926,7 +2018,7 @@ function iniciar() {
   window.addEventListener('online', function () { sincronizar(false); programarSalida(500); });
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); }
+    if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); renderizarResumen(); }
   });
 
   if (!configuracionLista()) setEstadoSync('gris', 'Sin configurar. Ve a Más, Sincronización.');
