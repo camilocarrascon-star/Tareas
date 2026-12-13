@@ -317,3 +317,7 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .dias-semana { display: flex; gap: 6px; margin-bottom: 10px; }
 .dia-boton { flex: 1; height: 42px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; color: var(--texto); font-size: 15px; font-weight: 700; }
 .dia-boton.marcado { background: var(--negro); border-color: var(--negro); color: var(--cyan); }
+
+.fila-doble { display: flex; gap: 8px; }
+.fila-doble select { flex: 1; }
+.chip-cat.con-color, .muestra-cat { --cat: #e2e8f0; --cat-borde: #cbd5e1; }
