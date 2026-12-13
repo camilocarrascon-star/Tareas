@@ -37,7 +37,7 @@ function cargarDb() {
 }
 
 function cargarMeta() {
-  const base = { url: '', token: '', lastSync: '', schemaKey: '', plegadas: {}, destino: { url: '', clave: '', activo: false } };
+  const base = { url: '', token: '', lastSync: '', schemaKey: '', plegadas: {}, destino: { url: '', clave: '', activo: false }, etiquetas: [] };
   try {
     const crudo = localStorage.getItem(CLAVE_META);
     if (crudo) Object.assign(base, JSON.parse(crudo));
@@ -62,20 +62,22 @@ function buscar(hoja, clave) {
 }
 
 // Crea o modifica un registro y lo marca como pendiente de enviar (_d).
-function guardarRegistro(hoja, rec) {
+// opc.updatedAt: conserva esa fecha de modificación (cambios que vienen de la Agenda).
+// opc.sinSalida: no avisar a la otra app de este cambio (ya viene de ella).
+function guardarRegistro(hoja, rec, opc) {
   const k = CLAVE_DE[hoja];
   const previo = buscar(hoja, rec[k]);
   const nuevo = Object.assign({}, rec);
   SCHEMA[hoja].forEach(function (c) {
     if (nuevo[c] === undefined || nuevo[c] === null) nuevo[c] = NUMERICAS.indexOf(c) >= 0 ? 0 : '';
   });
-  nuevo.updatedAt = ahoraISO();
+  nuevo.updatedAt = (opc && opc.updatedAt) || ahoraISO();
   nuevo._d = true;
   const i = db[hoja].findIndex(function (r) { return r[k] === nuevo[k]; });
   if (i >= 0) db[hoja][i] = nuevo; else db[hoja].push(nuevo);
   guardarDb();
   programarSync();
-  if (hoja === 'Tareas') registrarCambioFecha(previo, nuevo); // aviso a la otra app (ver sección de conexión)
+  if (hoja === 'Tareas' && !(opc && opc.sinSalida)) registrarCambioFecha(previo, nuevo); // aviso a la otra app (ver sección de conexión)
   return nuevo;
 }
 
@@ -84,14 +86,6 @@ function borrarRegistro(hoja, clave) {
   const r = buscar(hoja, clave);
   if (!r) return;
   guardarRegistro(hoja, Object.assign({}, r, { eliminado: 1 }));
-}
-
-function sembrarCategorias() {
-  if (db.CategoriasTareas.length) return;
-  CATEGORIAS_INICIALES.forEach(function (c) {
-    db.CategoriasTareas.push({ id: c.id, nombre: c.nombre, orden: c.orden, color: c.color, updatedAt: FECHA_SEMILLA, eliminado: 0, _d: true });
-  });
-  guardarDb();
 }
 
 // Subtareas plegadas: se recuerda por aparato (no viaja al Sheet).
@@ -250,6 +244,7 @@ async function sincronizar(completa) {
     guardarMeta();
     guardarDb();
     setEstadoSync('verde', 'Todo al día (' + horaCorta(new Date()) + ')');
+    programarSalida(1500);
   } catch (e) {
     setEstadoSync('rojo', e instanceof ErrorSync ? e.message : 'Algo falló al sincronizar: ' + (e && e.message ? e.message : e));
   } finally {
@@ -724,7 +719,7 @@ function itemsMatriz() {
   });
   db.Tareas.forEach(function (r) {
     if (r.eliminado || r.padreId || r.hecho) return;
-    items.push({ hoja: 'Tareas', id: r.id, texto: r.descripcion, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Planificada', fecha: r.fecha });
+    items.push({ hoja: 'Tareas', id: r.id, texto: r.descripcion, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Planificada', fecha: fechaEfectiva(r) });
   });
   return items.sort(function (a, b) { return (a.orden - b.orden) || (a.id < b.id ? -1 : 1); });
 }
@@ -1028,51 +1023,29 @@ function textoFecha(iso) {
 }
 
 // ============================================================
-// Categorías (con color suave)
+// Categorías: vienen de la Agenda de Gestión (solo lectura aquí)
+// Cada categoría es { codigo, nombre, color } con color #RRGGBB.
+// La última lista recibida se guarda en el aparato (meta.etiquetas).
 // ============================================================
-function categoriasVivas() { return db.CategoriasTareas.filter(function (c) { return !c.eliminado; }).sort(porOrden); }
-function nombreCategoria(id) {
-  if (!id) return '';
-  const c = db.CategoriasTareas.find(function (x) { return x.id === id && !x.eliminado; });
-  return c ? c.nombre : '';
+function categoriasVivas() {
+  return (meta.etiquetas || []).map(function (e, i) { return { id: e.codigo, nombre: e.nombre, color: e.color, orden: i + 1 }; });
 }
+function buscarCategoria(id) {
+  if (!id) return null;
+  const l = categoriasVivas();
+  for (let i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+  return null;
+}
+// Una tarea con una categoría que ya no existe se muestra "Sin categoría" (su valor no se borra).
+function nombreCategoria(id) { const c = buscarCategoria(id); return c ? c.nombre : ''; }
 
-// Color de una categoría: el guardado, o uno por defecto estable si aún no tiene.
-function colorCategoria(c) {
-  if (c && COLORES_CATEGORIA.indexOf(c.color) >= 0) return c.color;
-  if (c && COLOR_INICIAL[c.id]) return COLOR_INICIAL[c.id];
-  const i = Math.max(0, ((c && c.orden) || 1) - 1);
-  return COLORES_CATEGORIA[i % COLORES_CATEGORIA.length];
-}
-function claseCategoria(id) {
-  const c = id ? db.CategoriasTareas.find(function (x) { return x.id === id && !x.eliminado; }) : null;
-  return c ? 'cat-' + colorCategoria(c) : '';
-}
-function siguienteColorLibre() {
-  const usados = categoriasVivas().map(colorCategoria);
-  const libre = COLORES_CATEGORIA.find(function (x) { return usados.indexOf(x) < 0; });
-  return libre || COLORES_CATEGORIA[categoriasVivas().length % COLORES_CATEGORIA.length];
-}
-
-function abrirPaletaCategoria(id) {
-  const c = buscar('CategoriasTareas', id);
-  if (!c) return;
-  const caja = crearHoja('Color de la categoría', c.nombre);
-  const actual = colorCategoria(c);
-  const rejilla = crearEl('div', 'paleta');
-  COLORES_CATEGORIA.forEach(function (col) {
-    const b = crearEl('button', 'muestra-grande cat-' + col + (col === actual ? ' elegida' : ''), col === actual ? '✓' : '');
-    b.type = 'button';
-    b.setAttribute('aria-label', 'Color ' + col);
-    b.addEventListener('click', function () {
-      cerrarHoja();
-      guardarRegistro('CategoriasTareas', Object.assign({}, buscar('CategoriasTareas', id), { color: col }));
-      refrescarListas();
-    });
-    rejilla.appendChild(b);
-  });
-  caja.appendChild(rejilla);
-  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
+function colorHexValido(c) { return /^#[0-9a-fA-F]{6}$/.test(String(c || '')); }
+// Pone en el elemento un fondo suave y un borde con el color de la categoría.
+function pintarCategoria(el, id) {
+  const c = buscarCategoria(id);
+  const hex = c && colorHexValido(c.color) ? c.color : '#94a3b8';
+  el.style.setProperty('--cat', 'color-mix(in srgb, ' + hex + ' 28%, white)');
+  el.style.setProperty('--cat-borde', 'color-mix(in srgb, ' + hex + ' 60%, white)');
 }
 
 function hayEntradaActivaEn(idContenedor) {
@@ -1081,119 +1054,131 @@ function hayEntradaActivaEn(idContenedor) {
   return !!(cont && a && a.tagName === 'INPUT' && cont.contains(a));
 }
 
-let renderCategoriasPendiente = false;
-let editandoCategoriaId = null;
-
-function renderizarCategorias(forzar) {
+// Lista de solo lectura en Más.
+function renderizarCategorias() {
   const cont = document.getElementById('listaCategorias');
   if (!cont) return;
-  if (!forzar && hayEntradaActivaEn('listaCategorias')) { renderCategoriasPendiente = true; return; }
-  renderCategoriasPendiente = false;
   cont.textContent = '';
   const lista = categoriasVivas();
-  if (!lista.length) cont.appendChild(crearEl('p', 'texto-suave vacio', 'No hay categorías.'));
-  lista.forEach(function (c, i) {
+  if (!lista.length) {
+    cont.appendChild(crearEl('p', 'texto-suave vacio', destinoListo()
+      ? 'Aún no se han recibido categorías. Se traen al conectar con la otra app.'
+      : 'Aún no hay categorías. Se traen de la otra app cuando la conectes.'));
+    return;
+  }
+  lista.forEach(function (c) {
     const fila = crearEl('div', 'fila');
-    const col = crearEl('button', 'boton-color');
-    col.type = 'button';
-    col.setAttribute('aria-label', 'Cambiar color de ' + c.nombre);
-    col.appendChild(crearEl('span', 'muestra-cat cat-' + colorCategoria(c)));
-    col.addEventListener('click', function () { abrirPaletaCategoria(c.id); });
-    fila.appendChild(col);
-    if (editandoCategoriaId === c.id) {
-      fila.appendChild(campoEdicion(c.nombre,
-        function (v) { guardarNombreCategoria(c.id, v); },
-        function () { editandoCategoriaId = null; renderizarCategorias(true); }));
-    } else {
-      const t = crearEl('span', 'texto-tarea', c.nombre);
-      t.addEventListener('click', function () { editandoCategoriaId = c.id; renderizarCategorias(true); });
-      fila.appendChild(t);
-    }
-    const acc = crearEl('div', 'acciones');
-    const sube = botonIcono('', 'Subir', '▲', function () { moverCategoria(c.id, -1); });
-    const baja = botonIcono('', 'Bajar', '▼', function () { moverCategoria(c.id, 1); });
-    if (i === 0) sube.disabled = true;
-    if (i === lista.length - 1) baja.disabled = true;
-    acc.appendChild(sube); acc.appendChild(baja);
-    acc.appendChild(botonIcono('peligro', 'Borrar', '✕', function () { pedirBorrarCategoria(c.id); }));
-    fila.appendChild(acc);
+    const m = crearEl('span', 'muestra-cat');
+    pintarCategoria(m, c.id);
+    fila.appendChild(m);
+    fila.appendChild(crearEl('span', 'texto-tarea', c.nombre));
     cont.appendChild(fila);
   });
 }
 
-function existeCategoria(nombre, exceptoId) {
-  const n = nombre.trim().toLowerCase();
-  return categoriasVivas().some(function (c) { return c.id !== exceptoId && c.nombre.trim().toLowerCase() === n; });
+function iniciarCategorias() { renderizarCategorias(); }
+
+// ============================================================
+// Repetición de tareas planificadas (mismo formato que la Agenda de Gestión)
+// recurrencia (texto JSON): {"tipo":"semanal"} | {"tipo":"mensual"} |
+//   {"tipo":"mensual_personalizada","diaSemana":0-6 (0 domingo),"semanaDelMes":1|2|3|4|-1}
+//   | {"tipo":"anual"}. Vacío = no se repite.
+// La fecha de la tarea es la primera repetición (el ancla de la serie).
+// Una tarea que se repite muestra su próxima repetición pendiente: la primera
+// desde la fecha ancla que no esté en fechasHechas ni en fechasOmitidas.
+// ============================================================
+const TIPOS_REPETICION = ['semanal', 'mensual', 'mensual_personalizada', 'anual'];
+const NOMBRES_DIA_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+
+function parseRec(r) {
+  const t = String((r && r.recurrencia) || '').trim();
+  if (!t) return null;
+  try {
+    const o = JSON.parse(t);
+    if (o && TIPOS_REPETICION.indexOf(o.tipo) >= 0) return o;
+  } catch (e) { }
+  return null;
+}
+function listaFechas(s) {
+  return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(fechaValida);
+}
+function esBisiesto(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+function fechaDeNumeros(y, m, d) { return y + '-' + pad2(m) + '-' + pad2(d); }
+
+// Día del mes (1 a 31) de la n-ésima aparición de un día de la semana (n = -1 es la última).
+function diaNesimo(y, m, diaSemana, n) {
+  const ult = ultimoDiaMes(y, m);
+  if (n === -1) {
+    for (let d = ult; d >= 1; d--) if (new Date(y, m - 1, d, 12).getDay() === diaSemana) return d;
+    return 0;
+  }
+  const primero = new Date(y, m - 1, 1, 12).getDay();
+  const d = 1 + ((diaSemana - primero + 7) % 7) + 7 * (n - 1);
+  return d <= ult ? d : 0;
 }
 
-function guardarNombreCategoria(id, valor) {
-  const c = buscar('CategoriasTareas', id);
-  const nombre = String(valor || '').trim();
-  editandoCategoriaId = null;
-  if (c && nombre && nombre !== c.nombre) {
-    if (existeCategoria(nombre, id)) mostrarAvisoFlotante('Ya existe una categoría con ese nombre. No se cambió.');
-    else guardarRegistro('CategoriasTareas', Object.assign({}, c, { nombre: nombre }));
-  } else if (c && !nombre) mostrarAvisoFlotante('El nombre no puede quedar vacío. Se dejó el anterior.');
-  refrescarListas();
-}
-
-function moverCategoria(id, dir) {
-  const lista = categoriasVivas();
-  const i = lista.findIndex(function (c) { return c.id === id; });
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= lista.length) return;
-  const t = lista[i]; lista[i] = lista[j]; lista[j] = t;
-  lista.forEach(function (c, k) {
-    if (c.orden !== k + 1) guardarRegistro('CategoriasTareas', Object.assign({}, c, { orden: k + 1 }));
-  });
-  refrescarListas();
-}
-
-function pedirBorrarCategoria(id) {
-  const c = buscar('CategoriasTareas', id);
-  if (!c) return;
-  const usadas = planPrincipales().filter(function (t) { return t.categoriaId === id; }).length;
-  confirmarBorrado('¿Borrar la categoría "' + c.nombre + '"?',
-    usadas ? 'Hay ' + usadas + ' tarea(s) con esta categoría. Quedarán sin categoría.' : 'Ninguna tarea la usa.',
-    'Borrar', function () { borrarCategoria(id); });
-}
-
-function borrarCategoria(id) {
-  const c = buscar('CategoriasTareas', id);
-  if (!c) return;
-  const usadas = planPrincipales().filter(function (t) { return t.categoriaId === id; }).length;
-  const copia = Object.assign({}, c);
-  borrarRegistro('CategoriasTareas', id);
-  if (filtros.categoria === id) filtros.categoria = '';
-  refrescarListas();
-  mostrarAvisoFlotante('Categoría borrada' + (usadas ? ' (' + usadas + ' tarea(s) quedan sin categoría)' : ''), 'Deshacer', function () { restaurarRegistros('CategoriasTareas', [copia]); });
-}
-
-function iniciarCategorias() {
-  const form = document.getElementById('formCategoria');
-  const campo = document.getElementById('campoCategoria');
-  const aviso = document.getElementById('avisoCategoria');
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    const nombre = campo.value.trim();
-    let error = '';
-    if (!nombre) error = 'Escribe el nombre de la categoría.';
-    else if (existeCategoria(nombre, '')) error = 'Ya existe una categoría con ese nombre.';
-    if (error) {
-      aviso.textContent = error; aviso.style.display = 'block'; campo.classList.add('campo-error'); campo.focus();
-      return;
+// Siguiente repetición estrictamente posterior a "actual".
+function siguienteRepeticion(rec, ancla, actual) {
+  const p = actual.split('-').map(Number), pa = ancla.split('-').map(Number);
+  if (rec.tipo === 'semanal') return sumarDias(actual, 7);
+  if (rec.tipo === 'mensual') {
+    let y = p[0], m = p[1];
+    for (let i = 0; i < 24; i++) {
+      m++; if (m > 12) { m = 1; y++; }
+      if (pa[2] <= ultimoDiaMes(y, m)) return fechaDeNumeros(y, m, pa[2]);
     }
-    aviso.style.display = 'none'; campo.classList.remove('campo-error');
-    const orden = categoriasVivas().reduce(function (m, c) { return Math.max(m, c.orden); }, 0) + 1;
-    guardarRegistro('CategoriasTareas', { id: nuevoId('cat'), nombre: nombre, orden: orden, eliminado: 0, color: siguienteColorLibre() });
-    campo.value = '';
-    refrescarListas();
-  });
-  campo.addEventListener('input', function () { aviso.style.display = 'none'; campo.classList.remove('campo-error'); });
-  document.addEventListener('focusout', function () {
-    setTimeout(function () { if (renderCategoriasPendiente && !hayEntradaActivaEn('listaCategorias')) renderizarCategorias(true); }, 50);
-  });
-  renderizarCategorias(true);
+    return '';
+  }
+  if (rec.tipo === 'anual') {
+    for (let y = p[0] + 1; y <= p[0] + 9; y++) {
+      if (pa[1] === 2 && pa[2] === 29 && !esBisiesto(y)) continue;
+      return fechaDeNumeros(y, pa[1], pa[2]);
+    }
+    return '';
+  }
+  if (rec.tipo === 'mensual_personalizada') {
+    let y = p[0], m = p[1];
+    for (let i = 0; i < 26; i++) {
+      const d = diaNesimo(y, m, Number(rec.diaSemana), Number(rec.semanaDelMes));
+      if (d) { const f = fechaDeNumeros(y, m, d); if (f > actual) return f; }
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    return '';
+  }
+  return '';
+}
+
+function proximaPendiente(r) {
+  const rec = parseRec(r);
+  if (!rec || !fechaValida(r.fecha)) return fechaValida(r.fecha) ? r.fecha : '';
+  const hechas = {}, omitidas = {};
+  listaFechas(r.fechasHechas).forEach(function (f) { hechas[f] = true; });
+  listaFechas(r.fechasOmitidas).forEach(function (f) { omitidas[f] = true; });
+  let d = r.fecha;
+  for (let i = 0; i < 2000 && d; i++) {
+    if (!hechas[d] && !omitidas[d]) return d;
+    d = siguienteRepeticion(rec, r.fecha, d);
+  }
+  return '';
+}
+
+// Fecha que cuenta para atrasadas, hoy y próximos 7 días.
+function fechaEfectiva(r) { return fechaValida(r.fecha) ? proximaPendiente(r) : ''; }
+
+function textoRepeticion(r) {
+  const rec = parseRec(r);
+  if (!rec) return '';
+  if (rec.tipo === 'semanal') return 'Cada semana';
+  if (rec.tipo === 'mensual') return 'Cada mes';
+  if (rec.tipo === 'anual') return 'Cada año';
+  const n = Number(rec.semanaDelMes);
+  return 'Cada mes: ' + (n === -1 ? 'último ' : n + '° ') + (NOMBRES_DIA_SEMANA[Number(rec.diaSemana)] || '');
+}
+
+function sumarFecha(lista, f) {
+  const l = listaFechas(lista);
+  if (l.indexOf(f) < 0) l.push(f);
+  return l.sort().join(',');
 }
 
 // ============================================================
@@ -1209,7 +1194,7 @@ function planPrincipales() { return db.Tareas.filter(function (r) { return !r.el
 function subtareasPlan(id) { return db.Tareas.filter(function (r) { return !r.eliminado && r.padreId === id; }).sort(porOrden); }
 
 function porFecha(a, b) {
-  const fa = a.fecha || '9999-99-99', fb = b.fecha || '9999-99-99';
+  const fa = fechaEfectiva(a) || '9999-99-99', fb = fechaEfectiva(b) || '9999-99-99';
   if (fa !== fb) return fa < fb ? -1 : 1;
   return porOrden(a, b);
 }
@@ -1228,7 +1213,7 @@ function pasaFiltros(r) {
     else if (q !== filtros.cuadrante) return false;
   }
   if (filtros.fecha) {
-    const hoy = hoyISO(), f = fechaValida(r.fecha) ? r.fecha : '';
+    const hoy = hoyISO(), f = fechaEfectiva(r);
     if (filtros.fecha === 'sin' && f) return false;
     if (filtros.fecha === 'atrasadas' && !(f && f < hoy && !r.hecho)) return false;
     if (filtros.fecha === 'hoy' && f !== hoy) return false;
@@ -1250,7 +1235,8 @@ function agregarPlanificada(d) {
   const orden = planPrincipales().reduce(function (m, r) { return Math.max(m, r.orden); }, 0) + 1;
   return guardarRegistro('Tareas', {
     id: nuevoId('tar'), descripcion: d.descripcion, categoriaId: d.categoriaId || '', fecha: d.fecha || '',
-    hecho: 0, orden: orden, padreId: '', eliminado: 0, cuadrante: d.cuadrante || ''
+    hecho: 0, orden: orden, padreId: '', eliminado: 0, cuadrante: d.cuadrante || '',
+    recurrencia: d.recurrencia || '', fechasHechas: '', fechasOmitidas: ''
   });
 }
 
@@ -1270,9 +1256,35 @@ function cambiarCampoPlan(id, cambios) {
   refrescarListas();
 }
 
+// Completa una tarea planificada. Si se repite, marca como hecha la repetición vigente
+// (agrega su fecha a fechasHechas) y las subtareas vuelven a pendiente para la siguiente.
+function completarRepeticion(id) {
+  const r = buscar('Tareas', id);
+  const f = r && proximaPendiente(r);
+  if (!r || !f) return;
+  const copias = [r].concat(subtareasPlan(id)).map(function (x) { return Object.assign({}, x); });
+  subtareasPlan(id).forEach(function (s) { if (s.hecho) guardarRegistro('Tareas', Object.assign({}, s, { hecho: 0 })); });
+  guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', id), { fechasHechas: sumarFecha(r.fechasHechas, f) }));
+  refrescarListas();
+  mostrarAvisoFlotante('Hecha la repetición del ' + textoFecha(f).toLowerCase(), 'Deshacer', function () {
+    copias.forEach(function (c) { guardarRegistro('Tareas', c); });
+    refrescarListas();
+  });
+}
+
+// Marca como hecha desde cualquier lista (la casilla de una tarea que se repite siempre está vacía).
+function completarPlanificada(id) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  if (!r.padreId && parseRec(r)) { completarRepeticion(id); return; }
+  cambiarCampoPlan(id, { hecho: 1 });
+  if (!r.padreId) mostrarAvisoFlotante('Tarea completada', 'Deshacer', function () { cambiarCampoPlan(id, { hecho: 0 }); });
+}
+
 function alternarHechoPlan(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
+  if (!r.padreId && parseRec(r)) { completarRepeticion(id); return; }
   const marcar = r.hecho ? 0 : 1;
   cambiarCampoPlan(id, { hecho: marcar });
   if (marcar && !r.padreId && filtros.estado === 'pendientes') {
@@ -1314,12 +1326,12 @@ function abrirSelectorCategoria(id) {
   if (!r) return;
   const caja = crearHoja('Categoría', r.descripcion);
   const actual = nombreCategoria(r.categoriaId) ? r.categoriaId : '';
-  const opciones = categoriasVivas().map(function (c) { return { id: c.id, nombre: c.nombre, clase: 'cat-' + colorCategoria(c) }; });
-  opciones.push({ id: '', nombre: 'Sin categoría', clase: '' });
+  const opciones = categoriasVivas().map(function (c) { return { id: c.id, nombre: c.nombre, conColor: true }; });
+  opciones.push({ id: '', nombre: 'Sin categoría', conColor: false });
   opciones.forEach(function (o) {
     const b = crearEl('button', 'opcion-q' + (o.id === actual ? ' elegida' : ''));
     b.type = 'button';
-    if (o.clase) b.appendChild(crearEl('span', 'muestra-cat ' + o.clase));
+    if (o.conColor) { const mc = crearEl('span', 'muestra-cat'); pintarCategoria(mc, o.id); b.appendChild(mc); }
     b.appendChild(crearEl('b', '', o.nombre));
     b.addEventListener('click', function () { cerrarHoja(); cambiarCampoPlan(id, { categoriaId: o.id }); });
     caja.appendChild(b);
@@ -1330,7 +1342,18 @@ function abrirSelectorCategoria(id) {
 function abrirSelectorFecha(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
-  const caja = crearHoja('Fecha', r.descripcion);
+  const rep = parseRec(r);
+  const prox = rep ? proximaPendiente(r) : '';
+  const caja = crearHoja(rep ? 'Fecha de la serie' : 'Fecha', r.descripcion);
+  if (rep) {
+    caja.appendChild(crearEl('p', 'texto-suave', textoRepeticion(r) + '. Próxima: ' + (prox ? textoFecha(prox).toLowerCase() : 'sin repeticiones pendientes') + '. La fecha de abajo es la primera repetición.'));
+    if (prox) caja.appendChild(botonHoja('Omitir la repetición del ' + textoFecha(prox).toLowerCase(), 'boton-secundario', function () {
+      cerrarHoja();
+      const copia = Object.assign({}, buscar('Tareas', id));
+      cambiarCampoPlan(id, { fechasOmitidas: sumarFecha(r.fechasOmitidas, prox) });
+      mostrarAvisoFlotante('Repetición omitida', 'Deshacer', function () { guardarRegistro('Tareas', copia); refrescarListas(); });
+    }));
+  }
   const campo = crearEl('input');
   campo.type = 'date';
   campo.value = fechaValida(r.fecha) ? r.fecha : '';
@@ -1342,10 +1365,11 @@ function abrirSelectorFecha(id) {
   caja.appendChild(accesos);
   caja.appendChild(botonHoja('Guardar fecha', 'boton-principal', function () {
     cerrarHoja();
-    cambiarCampoPlan(id, { fecha: fechaValida(campo.value) ? campo.value : '' });
+    if (fechaValida(campo.value)) cambiarCampoPlan(id, { fecha: campo.value });
+    else cambiarCampoPlan(id, { fecha: '', recurrencia: '', fechasHechas: '', fechasOmitidas: '' });
   }));
   const acc = crearEl('div', 'hoja-acciones');
-  acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, { fecha: '' }); }));
+  acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, { fecha: '', recurrencia: '', fechasHechas: '', fechasOmitidas: '' }); }));
   acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
   caja.appendChild(acc);
 }
@@ -1368,12 +1392,42 @@ function abrirFormularioPlan(r) {
   const cua = selectCuadrante('');
   const l4 = crearEl('label', '', 'Fecha (opcional)');
   const fecha = crearEl('input'); fecha.type = 'date';
+  // Repetición
+  const l5 = crearEl('label', '', 'Se repite');
+  const rep = crearEl('select');
+  [['', 'No se repite'], ['semanal', 'Cada semana'], ['mensual', 'Cada mes (mismo día del mes)'], ['mensual_personalizada', 'Cada mes (ej. 2° martes)'], ['anual', 'Cada año']].forEach(function (o) {
+    const op = crearEl('option', '', o[1]); op.value = o[0]; rep.appendChild(op);
+  });
+  const bloquePers = crearEl('div', 'fila-doble');
+  const semMes = crearEl('select');
+  [['1', 'Primer'], ['2', 'Segundo'], ['3', 'Tercer'], ['4', 'Cuarto'], ['-1', 'Último']].forEach(function (o) { const op = crearEl('option', '', o[1]); op.value = o[0]; semMes.appendChild(op); });
+  const diaSem = crearEl('select');
+  NOMBRES_DIA_SEMANA.forEach(function (n, i) { const op = crearEl('option', '', n); op.value = String(i); diaSem.appendChild(op); });
+  bloquePers.appendChild(semMes); bloquePers.appendChild(diaSem);
+  const ayudaRep = crearEl('p', 'ayuda', 'La fecha de arriba es la primera repetición. Hace falta para que se repita.');
+  function actualizarRep() {
+    bloquePers.style.display = rep.value === 'mensual_personalizada' ? 'flex' : 'none';
+    ayudaRep.style.display = rep.value ? 'block' : 'none';
+  }
+  rep.addEventListener('change', function () {
+    actualizarRep();
+    if (rep.value === 'mensual_personalizada' && fechaValida(fecha.value)) {
+      const p = fecha.value.split('-').map(Number);
+      diaSem.value = String(new Date(p[0], p[1] - 1, p[2], 12).getDay());
+      const n = Math.ceil(p[2] / 7);
+      semMes.value = n >= 5 ? '-1' : String(n);
+    }
+  });
+  let catTocada = false;
+  cat.addEventListener('change', function () { catTocada = true; });
 
   if (r) {
     desc.value = r.descripcion;
     cat.value = nombreCategoria(r.categoriaId) ? r.categoriaId : '';
     cua.value = cuadranteValido(r.cuadrante);
     fecha.value = fechaValida(r.fecha) ? r.fecha : '';
+    const rc = parseRec(r);
+    if (rc) { rep.value = rc.tipo; if (rc.tipo === 'mensual_personalizada') { semMes.value = String(rc.semanaDelMes); diaSem.value = String(rc.diaSemana); } }
   } else if (filtros.categoria && filtros.categoria !== '__sin') {
     cat.value = filtros.categoria;
   }
@@ -1383,7 +1437,8 @@ function abrirFormularioPlan(r) {
   const guardar = crearEl('button', 'boton-principal', r ? 'Guardar cambios' : 'Guardar tarea');
   guardar.type = 'submit';
 
-  [l1, desc, l2, cat, l3, cua, l4, fecha, aviso, guardar].forEach(function (x) { f.appendChild(x); });
+  actualizarRep();
+  [l1, desc, l2, cat, l3, cua, l4, fecha, l5, rep, bloquePers, ayudaRep, aviso, guardar].forEach(function (x) { f.appendChild(x); });
   f.addEventListener('submit', function (e) {
     e.preventDefault();
     const d = desc.value.trim();
@@ -1394,7 +1449,25 @@ function abrirFormularioPlan(r) {
       desc.focus();
       return;
     }
-    const datos = { descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaValida(fecha.value) ? fecha.value : '' };
+    const fechaOk = fechaValida(fecha.value) ? fecha.value : '';
+    if (rep.value && !fechaOk) {
+      aviso.textContent = 'Para que se repita hace falta una fecha (la primera repetición).';
+      aviso.style.display = 'block';
+      fecha.classList.add('campo-error');
+      fecha.focus();
+      return;
+    }
+    let recurrencia = '';
+    if (rep.value === 'mensual_personalizada') recurrencia = JSON.stringify({ tipo: rep.value, diaSemana: Number(diaSem.value), semanaDelMes: Number(semMes.value) });
+    else if (rep.value) recurrencia = JSON.stringify({ tipo: rep.value });
+    const datos = { descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaOk, recurrencia: recurrencia };
+    if (r && !catTocada) datos.categoriaId = r.categoriaId; // no pisar una categoría que ya no existe en la lista
+    if (r) {
+      // Una tarea que se repite no usa "hecho"; al cambiar la pauta se parte de cero.
+      if (recurrencia) datos.hecho = 0;
+      if (!recurrencia) { datos.fechasHechas = ''; datos.fechasOmitidas = ''; }
+      if (recurrencia && recurrencia !== String(r.recurrencia || '') && !parseRec(r)) { datos.fechasHechas = ''; datos.fechasOmitidas = ''; }
+    }
     let resultado;
     if (r) resultado = guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', r.id), datos));
     else resultado = agregarPlanificada(datos);
@@ -1403,6 +1476,7 @@ function abrirFormularioPlan(r) {
     mostrarAvisoFlotante(pasaFiltros(resultado) ? (r ? 'Cambios guardados' : 'Tarea creada') : (r ? 'Cambios guardados, pero un filtro activo la oculta.' : 'Tarea creada, pero un filtro activo la oculta.'));
   });
   desc.addEventListener('input', function () { aviso.style.display = 'none'; desc.classList.remove('campo-error'); });
+  fecha.addEventListener('change', function () { aviso.style.display = 'none'; fecha.classList.remove('campo-error'); });
   caja.appendChild(f);
   caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cancelar', '', cerrarHoja));
   setTimeout(function () { desc.focus(); }, 50);
@@ -1464,7 +1538,8 @@ function tarjetaPlan(r) {
   // 2) Categoría (más pequeña, con su color suave), 3) cuadrante con su color, y la fecha
   const chips = crearEl('div', 'chips');
   const nomCat = nombreCategoria(r.categoriaId);
-  const cCat = crearEl('button', 'chip chip-cat' + (nomCat ? ' con-color ' + claseCategoria(r.categoriaId) : ' vacio'), nomCat || 'Sin categoría');
+  const cCat = crearEl('button', 'chip chip-cat' + (nomCat ? ' con-color' : ' vacio'), nomCat || 'Sin categoría');
+  if (nomCat) pintarCategoria(cCat, r.categoriaId);
   cCat.type = 'button';
   cCat.addEventListener('click', function () { abrirSelectorCategoria(r.id); });
   chips.appendChild(cCat);
@@ -1476,10 +1551,10 @@ function tarjetaPlan(r) {
   cQ.addEventListener('click', function () { abrirClasificador('Tareas', r.id); });
   chips.appendChild(cQ);
 
-  const f = fechaValida(r.fecha) ? r.fecha : '';
+  const f = fechaEfectiva(r);
   const hoy = hoyISO();
   const claseF = !f ? ' vacio' : (!r.hecho && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''));
-  const cF = crearEl('button', 'chip chip-fecha' + claseF, f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f));
+  const cF = crearEl('button', 'chip chip-fecha' + claseF, (parseRec(r) && f ? '↻ ' : '') + (f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f)));
   cF.type = 'button';
   cF.addEventListener('click', function () { abrirSelectorFecha(r.id); });
   chips.appendChild(cF);
@@ -1623,30 +1698,34 @@ function accionCentral() {
 }
 
 // ============================================================
-// Conexión de salida: avisar a la otra app de las tareas con fecha
+// Conexión con la Agenda de Gestión (versión 2 del contrato)
 //
-// Cada vez que una tarea planificada con fecha se crea, cambia (título,
-// fecha, hecha), se borra, se le quita la fecha o se deshace alguno de
-// esos cambios, se guarda en una cola local la versión MÁS RECIENTE de
-// esa tarea y se envía a la otra app. Como siempre viaja el estado
-// actual (no un historial de pasos), editar o deshacer nunca la deja
-// con datos viejos. La categoría y el cuadrante no se envían por ahora.
-//
-// Formato del mensaje (el mismo que usa la app de Gestión: clave, accion, datos):
+// ENVÍO: cada vez que una tarea planificada con fecha se crea, cambia (título,
+// fecha, categoría, repetición, hechas, omitidas, subtareas), se borra o se le quita
+// la fecha (y al deshacer cualquiera de esos cambios), se guarda en una cola local la
+// versión MÁS RECIENTE de esa tarea y se envía. Como siempre viaja el estado actual,
+// editar o deshacer nunca la deja con datos viejos.
 //   { clave, accion: 'recibir_fechas_tareas',
-//     datos: { origen: 'app-tareas', version: 1, enviadoEn, elementos: [ ... ] } }
-// Cada elemento: { id, tipo, estado ('activa' | 'retirada'), motivo, titulo,
-//                  fecha (AAAA-MM-DD), hecha, actualizadoEn, extra: {} }
+//     datos: { origen: 'app-tareas', version: 2, enviadoEn, elementos: [ ... ] } }
+// Cada elemento: { id, tipo, estado ('activa' | 'retirada'), motivo, titulo, fecha (ancla),
+//   hecha, actualizadoEn, extra: { categoria, recurrencia, fechasHechas, fechasOmitidas, subtareas } }
+//
+// RECEPCIÓN: acción 'obtener_cambios_tareas' con { desde }. Trae los cambios hechos en la
+// Agenda (título, fecha, categoría, hecha, repetición, borrado) y la lista de etiquetas
+// (categorías). Siempre se pide después de enviar la cola. Gana el cambio más reciente.
 // ============================================================
 const CLAVE_SALIDA = 'tareas_salida_v1';
 const ACCION_SALIDA = 'recibir_fechas_tareas';
-const VERSION_FORMATO_SALIDA = 1;
+const ACCION_ENTRADA = 'obtener_cambios_tareas';
+const VERSION_FORMATO_SALIDA = 2;
+const CADA_CUANTO_PEDIR_MS = 5 * 60 * 1000;
 let salida = cargarSalida();
 let enviandoSalida = false;
+let recibiendo = false;
 let temporizadorSalida = null;
 
 function cargarSalida() {
-  const base = { cola: {}, firmas: {}, ultimoOk: '', ultimoError: '' };
+  const base = { cola: {}, firmas: {}, ultimoOk: '', ultimoError: '', hasta: '', ultimaRecepcion: '' };
   try {
     const c = localStorage.getItem(CLAVE_SALIDA);
     if (c) Object.assign(base, JSON.parse(c));
@@ -1660,20 +1739,49 @@ function destinoListo() {
   return !!(d && d.activo && d.url && d.clave);
 }
 
-// Resume lo que importa de un elemento, para no enviar dos veces lo mismo.
-function firmaInstantanea(s) { return JSON.stringify([s.estado, s.motivo, s.titulo, s.fecha, s.hecha]); }
+// Última modificación de la tarea o de cualquiera de sus subtareas (incluidas las borradas).
+function ultimaModificacion(r) {
+  let m = r.updatedAt || '';
+  db.Tareas.forEach(function (s) { if (s.padreId === r.id && s.updatedAt > m) m = s.updatedAt; });
+  return m;
+}
+
+function categoriaParaEnviar(r) {
+  const c = r.categoriaId || '';
+  if (!c) return '';
+  if (!(meta.etiquetas || []).length) return c; // aún no se conoce la lista: se envía tal cual
+  return buscarCategoria(c) ? c : '';
+}
+
+function extraTarea(r) {
+  return {
+    categoria: categoriaParaEnviar(r),
+    recurrencia: parseRec(r) || { tipo: 'ninguna' },
+    fechasHechas: listaFechas(r.fechasHechas),
+    fechasOmitidas: listaFechas(r.fechasOmitidas),
+    subtareas: subtareasPlan(r.id).map(function (s) { return { texto: s.descripcion, hecha: !!s.hecho }; })
+  };
+}
+
+// Resume lo que importa de un elemento (incluido extra completo), para no enviar dos veces lo mismo.
+function firmaInstantanea(s) { return JSON.stringify([s.estado, s.motivo, s.titulo, s.fecha, s.hecha, s.extra]); }
 
 function instantanea(r, estado, motivo, fecha) {
   return {
     id: r.id, tipo: 'tarea', estado: estado, motivo: motivo || '',
-    titulo: r.descripcion, fecha: fecha, hecha: !!r.hecho,
-    actualizadoEn: r.updatedAt, extra: {}
+    titulo: r.descripcion, fecha: fecha,
+    hecha: parseRec(r) ? false : !!r.hecho, // en una tarea que se repite valen fechasHechas
+    actualizadoEn: ultimaModificacion(r), extra: extraTarea(r)
   };
 }
 
-// Se llama cada vez que se guarda una tarea (principal o subtarea) de la hoja Tareas.
+// Se llama cada vez que se guarda una tarea o subtarea de la hoja Tareas.
 function registrarCambioFecha(previo, nuevo) {
-  if (nuevo.padreId) return; // las subtareas no tienen fecha
+  if (nuevo.padreId) { // cambió una subtarea: se vuelve a avisar de su tarea principal
+    const p = buscar('Tareas', nuevo.padreId);
+    if (p && !p.eliminado && fechaValida(p.fecha)) encolarSalida(instantanea(p, 'activa', '', p.fecha));
+    return;
+  }
   const teniaFecha = !!(previo && !previo.eliminado && !previo.padreId && fechaValida(previo.fecha));
   const tieneFecha = !nuevo.eliminado && fechaValida(nuevo.fecha);
   let snap = null;
@@ -1691,9 +1799,49 @@ function encolarSalida(snap) {
   programarSalida();
 }
 
+// Un ciclo: primero se envía la cola y, si quedó vacía, se piden los cambios de la Agenda.
 function programarSalida(ms) {
   clearTimeout(temporizadorSalida);
-  temporizadorSalida = setTimeout(enviarSalida, ms === undefined ? 2000 : ms);
+  temporizadorSalida = setTimeout(cicloDestino, ms === undefined ? 2000 : ms);
+}
+
+async function cicloDestino() {
+  await enviarSalida();
+  if (!destinoListo() || !navigator.onLine) return;
+  if (Object.keys(salida.cola).length) return; // no traer cambios con envíos pendientes
+  await recibirCambios();
+}
+
+// Llama a una acción de la otra app y devuelve su "datos".
+async function llamarDestino(accion, datos) {
+  const control = new AbortController();
+  const temporizador = setTimeout(function () { control.abort(); }, TIEMPO_LIMITE_MS);
+  let respuesta;
+  try {
+    respuesta = await fetch(meta.destino.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ clave: meta.destino.clave, accion: accion, datos: datos }),
+      signal: control.signal
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new ErrorSync('La otra app tardó demasiado en responder.');
+    throw new ErrorSync('No se pudo conectar con la otra app. Revisa que la URL termine en /exec y que el acceso sea "Cualquier persona".');
+  } finally {
+    clearTimeout(temporizador);
+  }
+  if (!respuesta.ok) throw new ErrorSync('La otra app respondió con un error (HTTP ' + respuesta.status + ').');
+  let cuerpo;
+  try { cuerpo = JSON.parse(await respuesta.text()); }
+  catch (e) { throw new ErrorSync('La otra app respondió algo inesperado. ¿Ya instaló la acción "' + accion + '" en su script?'); }
+  if (!cuerpo || (cuerpo.exito !== true && cuerpo.ok !== true)) {
+    throw new ErrorSync('La otra app respondió: ' + ((cuerpo && (cuerpo.error || cuerpo.mensaje)) || 'sin detalle'));
+  }
+  return cuerpo.datos || {};
+}
+
+function mensajeDeError(e) {
+  return e instanceof ErrorSync ? e.message : 'Algo falló: ' + (e && e.message ? e.message : e);
 }
 
 async function enviarSalida() {
@@ -1705,33 +1853,7 @@ async function enviarSalida() {
   const enviados = ids.map(function (id) { return salida.cola[id]; });
   let falloAviso = false;
   try {
-    const control = new AbortController();
-    const temporizador = setTimeout(function () { control.abort(); }, TIEMPO_LIMITE_MS);
-    let respuesta;
-    try {
-      respuesta = await fetch(meta.destino.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          clave: meta.destino.clave,
-          accion: ACCION_SALIDA,
-          datos: { origen: 'app-tareas', version: VERSION_FORMATO_SALIDA, enviadoEn: ahoraISO(), elementos: enviados }
-        }),
-        signal: control.signal
-      });
-    } catch (e) {
-      if (e && e.name === 'AbortError') throw new ErrorSync('La otra app tardó demasiado en responder.');
-      throw new ErrorSync('No se pudo conectar con la otra app. Revisa que la URL termine en /exec y que el acceso sea "Cualquier persona".');
-    } finally {
-      clearTimeout(temporizador);
-    }
-    if (!respuesta.ok) throw new ErrorSync('La otra app respondió con un error (HTTP ' + respuesta.status + ').');
-    let cuerpo;
-    try { cuerpo = JSON.parse(await respuesta.text()); }
-    catch (e) { throw new ErrorSync('La otra app respondió algo inesperado. ¿Ya agregaste la acción "' + ACCION_SALIDA + '" en su script?'); }
-    if (!cuerpo || (cuerpo.exito !== true && cuerpo.ok !== true)) {
-      throw new ErrorSync('La otra app respondió: ' + ((cuerpo && (cuerpo.error || cuerpo.mensaje)) || 'sin detalle'));
-    }
+    await llamarDestino(ACCION_SALIDA, { origen: 'app-tareas', version: VERSION_FORMATO_SALIDA, enviadoEn: ahoraISO(), elementos: enviados });
     enviados.forEach(function (s) {
       salida.firmas[s.id] = firmaInstantanea(s);
       const actual = salida.cola[s.id];
@@ -1741,12 +1863,107 @@ async function enviarSalida() {
     salida.ultimoError = '';
   } catch (e) {
     falloAviso = true;
-    salida.ultimoError = e instanceof ErrorSync ? e.message : 'Algo falló al enviar: ' + (e && e.message ? e.message : e);
+    salida.ultimoError = mensajeDeError(e);
   } finally {
     enviandoSalida = false;
     guardarSalida();
     renderizarSalida();
     if (Object.keys(salida.cola).length) programarSalida(falloAviso ? 60000 : 500); // reintenta solo
+  }
+}
+
+// ---------- Recepción de cambios desde la Agenda ----------
+function limpiarEtiquetas(lista) {
+  const salidaL = [];
+  (Array.isArray(lista) ? lista : []).forEach(function (e) {
+    if (!e || !e.codigo || !e.nombre) return;
+    salidaL.push({ codigo: String(e.codigo), nombre: String(e.nombre), color: colorHexValido(e.color) ? e.color : '#94a3b8' });
+  });
+  return salidaL;
+}
+
+function recortarFirma(r, estado, motivo, fecha) { return firmaInstantanea(instantanea(r, estado, motivo, fecha)); }
+
+// Aplica un elemento recibido. Devuelve true si cambió algo en el aparato.
+function aplicarElementoRecibido(e) {
+  if (!e || e.tipo !== 'tarea' || !e.id || !e.actualizadoEn) return false;
+  const x = e.extra || {};
+  const r = buscar('Tareas', e.id);
+  if (r && r.padreId) return false;
+
+  if (e.estado === 'retirada') {
+    if (e.motivo !== 'eliminada' || !r || r.eliminado) return false;
+    if (!(e.actualizadoEn > ultimaModificacion(r))) return false;
+    const fechaAnterior = r.fecha;
+    [r].concat(subtareasPlan(r.id)).forEach(function (t) {
+      guardarRegistro('Tareas', Object.assign({}, t, { eliminado: 1 }), { updatedAt: e.actualizadoEn, sinSalida: true });
+    });
+    salida.firmas[r.id] = recortarFirma(buscar('Tareas', r.id), 'retirada', 'eliminada', fechaAnterior);
+    delete salida.cola[r.id];
+    return true;
+  }
+  if (e.estado !== 'activa' || !fechaValida(e.fecha)) return false;
+
+  const rec = x.recurrencia && TIPOS_REPETICION.indexOf(x.recurrencia.tipo) >= 0 ? x.recurrencia : null;
+  const campos = {
+    descripcion: String(e.titulo || ''),
+    fecha: e.fecha,
+    hecho: rec ? 0 : (e.hecha ? 1 : 0),
+    recurrencia: rec ? JSON.stringify(rec) : '',
+    fechasHechas: listaFechas((x.fechasHechas || []).join(',')).sort().join(','),
+    fechasOmitidas: listaFechas((x.fechasOmitidas || []).join(',')).sort().join(','),
+    eliminado: 0
+  };
+  if (typeof x.categoria === 'string') campos.categoriaId = x.categoria;
+
+  let guardada;
+  if (r) {
+    if (!(e.actualizadoEn > ultimaModificacion(r))) return false;
+    // Una categoría que ya no existe se deja como estaba (se muestra "Sin categoría").
+    if (!campos.categoriaId && r.categoriaId && !buscarCategoria(r.categoriaId)) campos.categoriaId = r.categoriaId;
+    const previaProxima = parseRec(r) ? proximaPendiente(r) : '';
+    const hechasAntes = listaFechas(r.fechasHechas);
+    const igual = Object.keys(campos).every(function (k) { return String(r[k] === undefined ? '' : r[k]) === String(campos[k] === undefined ? '' : campos[k]); });
+    if (igual) return false;
+    guardada = guardarRegistro('Tareas', Object.assign({}, r, campos), { updatedAt: e.actualizadoEn, sinSalida: true });
+    salida.firmas[r.id] = recortarFirma(guardada, 'activa', '', guardada.fecha);
+    delete salida.cola[r.id];
+    // Si en la Agenda se marcó una repetición como hecha, las subtareas parten de cero para la siguiente.
+    const nuevasHechas = listaFechas(guardada.fechasHechas).filter(function (f) { return hechasAntes.indexOf(f) < 0; });
+    if (rec && nuevasHechas.length && proximaPendiente(guardada) !== previaProxima) {
+      subtareasPlan(r.id).forEach(function (s) { if (s.hecho) guardarRegistro('Tareas', Object.assign({}, s, { hecho: 0 })); });
+    }
+    return true;
+  }
+  const orden = planPrincipales().reduce(function (m, t) { return Math.max(m, t.orden); }, 0) + 1;
+  guardada = guardarRegistro('Tareas', Object.assign({ id: e.id, categoriaId: '', cuadrante: '', orden: orden, padreId: '' }, campos), { updatedAt: e.actualizadoEn, sinSalida: true });
+  salida.firmas[e.id] = recortarFirma(guardada, 'activa', '', guardada.fecha);
+  delete salida.cola[e.id];
+  return true;
+}
+
+async function recibirCambios() {
+  if (recibiendo || !destinoListo() || !navigator.onLine) return;
+  recibiendo = true;
+  renderizarSalida();
+  try {
+    const datos = await llamarDestino(ACCION_ENTRADA, { desde: salida.hasta || '' });
+    let cambios = 0;
+    (Array.isArray(datos.elementos) ? datos.elementos : []).forEach(function (e) {
+      try { if (aplicarElementoRecibido(e)) cambios++; } catch (err) { /* un elemento defectuoso no frena a los demás */ }
+    });
+    if (Array.isArray(datos.etiquetas)) { meta.etiquetas = limpiarEtiquetas(datos.etiquetas); guardarMeta(); }
+    if (datos.hasta) salida.hasta = String(datos.hasta);
+    salida.ultimaRecepcion = ahoraISO();
+    salida.ultimoError = '';
+    guardarSalida();
+    if (cambios) mostrarAvisoFlotante(cambios === 1 ? 'Se actualizó 1 tarea desde la Agenda.' : 'Se actualizaron ' + cambios + ' tareas desde la Agenda.');
+  } catch (e) {
+    salida.ultimoError = mensajeDeError(e); // no se guarda "hasta": se vuelve a pedir desde el mismo punto
+    guardarSalida();
+  } finally {
+    recibiendo = false;
+    renderizar();
   }
 }
 
@@ -1768,17 +1985,19 @@ function renderizarSalida() {
   const n = Object.keys(salida.cola).length;
   let estado;
   if (!destinoListo()) estado = 'Desconectada';
-  else if (enviandoSalida) estado = 'Enviando...';
+  else if (enviandoSalida || recibiendo) estado = 'Sincronizando...';
   else if (salida.ultimoError) estado = 'Con problemas';
-  else estado = n ? 'Conectada, con envíos pendientes' : 'Conectada, todo enviado';
+  else estado = n ? 'Conectada, con envíos pendientes' : 'Conectada, todo al día';
   t.textContent = estado;
   const d = document.getElementById('detalleSalida');
   let txt = n + ' fecha(s) por enviar. ';
   if (!destinoListo()) txt += 'Los cambios se guardan y se enviarán cuando conectes la otra app. ';
   if (salida.ultimoOk) txt += 'Último envío: ' + new Date(salida.ultimoOk).toLocaleString('es-CL') + '. ';
+  if (salida.ultimaRecepcion) txt += 'Última revisión de la Agenda: ' + new Date(salida.ultimaRecepcion).toLocaleString('es-CL') + '. ';
   if (salida.ultimoError) txt += salida.ultimoError;
   d.textContent = txt.trim();
   d.classList.toggle('texto-error', !!salida.ultimoError);
+  renderizarCategorias();
 }
 
 function iniciarSalida() {
@@ -1822,7 +2041,7 @@ function iniciarSalida() {
   });
   document.getElementById('botonReenviarTodo').addEventListener('click', reenviarTodasLasFechas);
   renderizarSalida();
-  if (Object.keys(salida.cola).length) programarSalida(3000);
+  if (destinoListo()) programarSalida(3000);
 }
 
 // ============================================================
@@ -1833,10 +2052,11 @@ function gruposResumen() {
   const hoy = hoyISO(), limite = sumarDias(hoy, 7);
   const g = { atrasadas: [], hoy: [], proximas: [] };
   planPrincipales().forEach(function (r) {
-    if (r.hecho || !fechaValida(r.fecha)) return;
-    if (r.fecha < hoy) g.atrasadas.push(r);
-    else if (r.fecha === hoy) g.hoy.push(r);
-    else if (r.fecha <= limite) g.proximas.push(r);
+    const f = fechaEfectiva(r);
+    if (r.hecho || !f) return;
+    if (f < hoy) g.atrasadas.push(r);
+    else if (f === hoy) g.hoy.push(r);
+    else if (f <= limite) g.proximas.push(r);
   });
   [g.atrasadas, g.hoy, g.proximas].forEach(function (l) { l.sort(porFecha); });
   return g;
@@ -1848,10 +2068,7 @@ function filaResumen(r) {
   const c = crearEl('button', 'casilla');
   c.type = 'button';
   c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', 'false'); c.setAttribute('aria-label', 'Marcar como hecha');
-  c.addEventListener('click', function () {
-    cambiarCampoPlan(r.id, { hecho: 1 });
-    mostrarAvisoFlotante('Tarea completada', 'Deshacer', function () { cambiarCampoPlan(r.id, { hecho: 0 }); });
-  });
+  c.addEventListener('click', function () { completarPlanificada(r.id); });
   fila.appendChild(c);
   const cuerpo = crearEl('button', 'cuerpo-resumen');
   cuerpo.type = 'button';
@@ -1861,12 +2078,13 @@ function filaResumen(r) {
   const subs = subtareasPlan(r.id);
   if (q) { const p = crearEl('span', 'chip chip-q q-' + q); p.appendChild(crearEl('span', 'punto-mini')); p.appendChild(document.createTextNode(datosCuadrante(q).nombre)); meta1.appendChild(p); }
   const nomCat = nombreCategoria(r.categoriaId);
-  if (nomCat) meta1.appendChild(crearEl('span', 'chip chip-cat con-color ' + claseCategoria(r.categoriaId), nomCat));
+  if (nomCat) { const cc = crearEl('span', 'chip chip-cat con-color', nomCat); pintarCategoria(cc, r.categoriaId); meta1.appendChild(cc); }
   if (subs.length) meta1.appendChild(crearEl('span', 'chip vacio', subs.filter(function (s) { return s.hecho; }).length + '/' + subs.length + ' subtareas'));
   if (meta1.childNodes.length) cuerpo.appendChild(meta1);
   cuerpo.addEventListener('click', function () { abrirFormularioPlan(r); });
   fila.appendChild(cuerpo);
-  fila.appendChild(crearEl('span', 'fecha-resumen' + (r.fecha < hoyISO() ? ' atrasada' : ''), textoFecha(r.fecha)));
+  const fe = fechaEfectiva(r);
+  fila.appendChild(crearEl('span', 'fecha-resumen' + (fe < hoyISO() ? ' atrasada' : ''), (parseRec(r) ? '↻ ' : '') + textoFecha(fe)));
   return fila;
 }
 
@@ -1910,7 +2128,7 @@ function abrirAlertas() {
       b.type = 'button';
       const s = crearEl('span');
       s.appendChild(crearEl('b', '', r.descripcion));
-      s.appendChild(crearEl('small', '', textoFecha(r.fecha)));
+      s.appendChild(crearEl('small', '', textoFecha(fechaEfectiva(r))));
       b.appendChild(s);
       b.addEventListener('click', function () { cerrarHoja(); irA('Inicio'); mostrarVistaInicio('Resumen'); });
       caja.appendChild(b);
@@ -2335,7 +2553,6 @@ async function forzarActualizacion() {
 // Inicio
 // ============================================================
 function iniciar() {
-  sembrarCategorias();
 
   document.querySelectorAll('.nav-item').forEach(function (b) {
     b.addEventListener('click', function () { irA(b.getAttribute('data-pantalla')); });
@@ -2356,6 +2573,7 @@ function iniciar() {
   iniciarFijas();
 
   window.addEventListener('online', function () { sincronizar(false); programarSalida(500); });
+  setInterval(function () { if (document.visibilityState === 'visible') programarSalida(0); }, CADA_CUANTO_PEDIR_MS);
   window.addEventListener('offline', function () { setEstadoSync('gris', 'Sin internet. Los cambios se enviarán al volver la conexión.'); });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') { sincronizar(false); programarSalida(1000); renderizarResumen(); renderizarFijas(); }
