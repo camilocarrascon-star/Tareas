@@ -385,6 +385,31 @@ function iniciarConfiguracion() {
 }
 
 // ============================================================
+// Pegar varias líneas en una subtarea: cada renglón pasa a ser una subtarea.
+// ============================================================
+function lineasDeTexto(texto) {
+  return String(texto || '').split(/\r\n|\r|\n/).map(function (l) {
+    return l.replace(/^\s*(?:\[[ xX]?\]\s*|[-•*·▪●○]\s+|\d+[.)]\s+)/, '').trim();
+  }).filter(function (l) { return l; });
+}
+
+// agregarUna(texto) devuelve true si agregó; alTerminar() vuelve a dibujar la lista.
+function permitirPegarVarias(campo, agregarUna, alTerminar) {
+  campo.addEventListener('paste', function (e) {
+    const t = e.clipboardData ? e.clipboardData.getData('text') : '';
+    if (!t || !/[\r\n]/.test(t)) return; // una sola línea: se pega normal
+    e.preventDefault();
+    const lineas = lineasDeTexto(t);
+    let n = 0;
+    lineas.forEach(function (l) { if (agregarUna(l)) n++; });
+    if (n) {
+      alTerminar();
+      if (n > 1) mostrarAvisoFlotante('Se agregaron ' + n + ' subtareas.');
+    }
+  });
+}
+
+// ============================================================
 // Tareas rápidas
 // Lista simple tipo Google Tasks, con subtareas de un solo nivel.
 // ============================================================
@@ -654,6 +679,7 @@ function formularioSubtarea(padreId) {
     }
   });
   campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaDe = null; renderizarRapidas(true); } });
+  permitirPegarVarias(campo, function (t) { return agregarRapida(t, padreId); }, function () { renderizarRapidas(true); });
   f.appendChild(campo);
   f.appendChild(agregar);
   f.appendChild(cancelar);
@@ -1165,6 +1191,50 @@ function proximaPendiente(r) {
 // Fecha que cuenta para atrasadas, hoy y próximos 7 días.
 function fechaEfectiva(r) { return fechaValida(r.fecha) ? proximaPendiente(r) : ''; }
 
+// ---------- Hora de inicio y de término (opcional) ----------
+function normalizarHora(h) {
+  const m = /^\s*(\d{1,2}):(\d{2})/.exec(String(h === undefined || h === null ? '' : h));
+  if (!m) return '';
+  const hh = Number(m[1]), mm = Number(m[2]);
+  return hh > 23 || mm > 59 ? '' : pad2(hh) + ':' + pad2(mm);
+}
+// Lo que se muestra junto a la fecha: "10:30" o "10:30 a 11:30".
+function textoHora(r) {
+  const i = normalizarHora(r.horaInicio);
+  if (!i) return '';
+  const f = normalizarHora(r.horaFin);
+  return f && f > i ? i + ' a ' + f : i;
+}
+// Campos de hora para los formularios. validar() devuelve un mensaje de error o ''.
+function crearCamposHora(r) {
+  const cont = crearEl('div', 'bloque-hora');
+  const fila = crearEl('div', 'fila-doble');
+  const colI = crearEl('div'); colI.style.flex = '1';
+  colI.appendChild(crearEl('label', '', 'Inicio'));
+  const ini = crearEl('input'); ini.type = 'time'; ini.value = normalizarHora(r && r.horaInicio);
+  colI.appendChild(ini);
+  const colF = crearEl('div'); colF.style.flex = '1';
+  colF.appendChild(crearEl('label', '', 'Término (opcional)'));
+  const fin = crearEl('input'); fin.type = 'time'; fin.value = normalizarHora(r && r.horaFin);
+  colF.appendChild(fin);
+  fila.appendChild(colI); fila.appendChild(colF);
+  cont.appendChild(fila);
+  const quitar = crearEl('button', 'boton-mini suave', 'Quitar hora');
+  quitar.type = 'button';
+  quitar.addEventListener('click', function () { ini.value = ''; fin.value = ''; });
+  cont.appendChild(quitar);
+  return {
+    contenedor: cont, inicio: ini, fin: fin,
+    valores: function () { return { horaInicio: ini.value || '', horaFin: ini.value ? (fin.value || '') : '' }; },
+    validar: function (hayFecha) {
+      if (fin.value && !ini.value) return 'Para poner hora de término falta la hora de inicio.';
+      if ((ini.value || fin.value) && !hayFecha) return 'Para poner una hora hace falta una fecha.';
+      if (ini.value && fin.value && fin.value <= ini.value) return 'La hora de término debe ser posterior a la de inicio.';
+      return '';
+    }
+  };
+}
+
 function textoRepeticion(r) {
   const rec = parseRec(r);
   if (!rec) return '';
@@ -1196,6 +1266,8 @@ function subtareasPlan(id) { return db.Tareas.filter(function (r) { return !r.el
 function porFecha(a, b) {
   const fa = fechaEfectiva(a) || '9999-99-99', fb = fechaEfectiva(b) || '9999-99-99';
   if (fa !== fb) return fa < fb ? -1 : 1;
+  const ha = normalizarHora(a.horaInicio) || '99:99', hb = normalizarHora(b.horaInicio) || '99:99';
+  if (ha !== hb) return ha < hb ? -1 : 1;
   return porOrden(a, b);
 }
 
@@ -1236,7 +1308,8 @@ function agregarPlanificada(d) {
   return guardarRegistro('Tareas', {
     id: nuevoId('tar'), descripcion: d.descripcion, categoriaId: d.categoriaId || '', fecha: d.fecha || '',
     hecho: 0, orden: orden, padreId: '', eliminado: 0, cuadrante: d.cuadrante || '',
-    recurrencia: d.recurrencia || '', fechasHechas: '', fechasOmitidas: ''
+    recurrencia: d.recurrencia || '', fechasHechas: '', fechasOmitidas: '',
+    horaInicio: d.horaInicio || '', horaFin: d.horaFin || ''
   });
 }
 
@@ -1363,13 +1436,23 @@ function abrirSelectorFecha(id) {
   accesos.appendChild(botonHoja('Mañana', '', function () { campo.value = sumarDias(hoyISO(), 1); }));
   accesos.appendChild(botonHoja('En 7 días', '', function () { campo.value = sumarDias(hoyISO(), 7); }));
   caja.appendChild(accesos);
+  const horas = crearCamposHora(r);
+  caja.appendChild(horas.contenedor);
+  const avisoH = crearEl('div', 'aviso-formulario'); avisoH.style.display = 'none';
+  caja.appendChild(avisoH);
+  horas.inicio.addEventListener('input', function () { avisoH.style.display = 'none'; });
+  horas.fin.addEventListener('input', function () { avisoH.style.display = 'none'; });
+  const SIN_FECHA = { fecha: '', recurrencia: '', fechasHechas: '', fechasOmitidas: '', horaInicio: '', horaFin: '' };
   caja.appendChild(botonHoja('Guardar fecha', 'boton-principal', function () {
+    const hayFecha = fechaValida(campo.value);
+    const error = horas.validar(hayFecha);
+    if (error) { avisoH.textContent = error; avisoH.style.display = 'block'; return; }
     cerrarHoja();
-    if (fechaValida(campo.value)) cambiarCampoPlan(id, { fecha: campo.value });
-    else cambiarCampoPlan(id, { fecha: '', recurrencia: '', fechasHechas: '', fechasOmitidas: '' });
+    if (hayFecha) cambiarCampoPlan(id, Object.assign({ fecha: campo.value }, horas.valores()));
+    else cambiarCampoPlan(id, SIN_FECHA);
   }));
   const acc = crearEl('div', 'hoja-acciones');
-  acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, { fecha: '', recurrencia: '', fechasHechas: '', fechasOmitidas: '' }); }));
+  acc.appendChild(botonHoja('Quitar fecha', '', function () { cerrarHoja(); cambiarCampoPlan(id, SIN_FECHA); }));
   acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
   caja.appendChild(acc);
 }
@@ -1418,6 +1501,7 @@ function abrirFormularioPlan(r) {
       semMes.value = n >= 5 ? '-1' : String(n);
     }
   });
+  const horasF = crearCamposHora(r);
   let catTocada = false;
   cat.addEventListener('change', function () { catTocada = true; });
 
@@ -1438,7 +1522,7 @@ function abrirFormularioPlan(r) {
   guardar.type = 'submit';
 
   actualizarRep();
-  [l1, desc, l2, cat, l3, cua, l4, fecha, l5, rep, bloquePers, ayudaRep, aviso, guardar].forEach(function (x) { f.appendChild(x); });
+  [l1, desc, l2, cat, l3, cua, l4, fecha, horasF.contenedor, l5, rep, bloquePers, ayudaRep, aviso, guardar].forEach(function (x) { f.appendChild(x); });
   f.addEventListener('submit', function (e) {
     e.preventDefault();
     const d = desc.value.trim();
@@ -1457,10 +1541,13 @@ function abrirFormularioPlan(r) {
       fecha.focus();
       return;
     }
+    const errorHora = horasF.validar(!!fechaOk);
+    if (errorHora) { aviso.textContent = errorHora; aviso.style.display = 'block'; return; }
     let recurrencia = '';
     if (rep.value === 'mensual_personalizada') recurrencia = JSON.stringify({ tipo: rep.value, diaSemana: Number(diaSem.value), semanaDelMes: Number(semMes.value) });
     else if (rep.value) recurrencia = JSON.stringify({ tipo: rep.value });
     const datos = { descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaOk, recurrencia: recurrencia };
+    Object.assign(datos, horasF.valores());
     if (r && !catTocada) datos.categoriaId = r.categoriaId; // no pisar una categoría que ya no existe en la lista
     if (r) {
       // Una tarea que se repite no usa "hecho"; al cambiar la pauta se parte de cero.
@@ -1554,7 +1641,7 @@ function tarjetaPlan(r) {
   const f = fechaEfectiva(r);
   const hoy = hoyISO();
   const claseF = !f ? ' vacio' : (!r.hecho && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''));
-  const cF = crearEl('button', 'chip chip-fecha' + claseF, (parseRec(r) && f ? '↻ ' : '') + (f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f)));
+  const cF = crearEl('button', 'chip chip-fecha' + claseF, (parseRec(r) && f ? '↻ ' : '') + (f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f)) + (f && textoHora(r) ? ', ' + textoHora(r) : ''));
   cF.type = 'button';
   cF.addEventListener('click', function () { abrirSelectorFecha(r.id); });
   chips.appendChild(cF);
@@ -1616,6 +1703,7 @@ function formularioSubtareaPlan(padreId) {
     else { campo.classList.add('campo-error'); campo.placeholder = 'Escribe la subtarea'; }
   });
   campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaPlanDe = null; renderizarPlanificadas(true); } });
+  permitirPegarVarias(campo, function (t) { return agregarSubtareaPlan(t, padreId); }, function () { renderizarPlanificadas(true); });
   f.appendChild(campo); f.appendChild(agregar); f.appendChild(cerrar);
   setTimeout(function () { campo.focus(); }, 0);
   return f;
@@ -1759,7 +1847,9 @@ function extraTarea(r) {
     recurrencia: parseRec(r) || { tipo: 'ninguna' },
     fechasHechas: listaFechas(r.fechasHechas),
     fechasOmitidas: listaFechas(r.fechasOmitidas),
-    subtareas: subtareasPlan(r.id).map(function (s) { return { texto: s.descripcion, hecha: !!s.hecho }; })
+    subtareas: subtareasPlan(r.id).map(function (s) { return { texto: s.descripcion, hecha: !!s.hecho }; }),
+    horaInicio: normalizarHora(r.horaInicio),
+    horaFin: normalizarHora(r.horaInicio) ? normalizarHora(r.horaFin) : ''
   };
 }
 
@@ -1915,6 +2005,12 @@ function aplicarElementoRecibido(e) {
     eliminado: 0
   };
   if (typeof x.categoria === 'string') campos.categoriaId = x.categoria;
+  // La hora solo se toca si la Agenda la manda (una versión vieja de la Agenda no la manda).
+  if (x.horaInicio !== undefined || x.horaFin !== undefined) {
+    campos.horaInicio = normalizarHora(x.horaInicio);
+    campos.horaFin = campos.horaInicio ? normalizarHora(x.horaFin) : '';
+    if (campos.horaFin && campos.horaFin <= campos.horaInicio) campos.horaFin = '';
+  }
 
   let guardada;
   if (r) {
@@ -2084,7 +2180,7 @@ function filaResumen(r) {
   cuerpo.addEventListener('click', function () { abrirFormularioPlan(r); });
   fila.appendChild(cuerpo);
   const fe = fechaEfectiva(r);
-  fila.appendChild(crearEl('span', 'fecha-resumen' + (fe < hoyISO() ? ' atrasada' : ''), (parseRec(r) ? '↻ ' : '') + textoFecha(fe)));
+  fila.appendChild(crearEl('span', 'fecha-resumen' + (fe < hoyISO() ? ' atrasada' : ''), (parseRec(r) ? '↻ ' : '') + textoFecha(fe) + (textoHora(r) ? ' ' + textoHora(r) : '')));
   return fila;
 }
 
@@ -2450,6 +2546,7 @@ function formularioSubtareaFija(padreId) {
     else { campo.classList.add('campo-error'); campo.placeholder = 'Escribe la subtarea'; }
   });
   campo.addEventListener('keydown', function (e) { if (e.key === 'Escape') { subtareaFijaDe = null; renderizarFijas(true); } });
+  permitirPegarVarias(campo, function (t) { return agregarSubtareaFija(t, padreId); }, function () { renderizarFijas(true); });
   f.appendChild(campo); f.appendChild(agregar); f.appendChild(cerrar);
   setTimeout(function () { campo.focus(); }, 0);
   return f;
