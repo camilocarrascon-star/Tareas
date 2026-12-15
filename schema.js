@@ -10,7 +10,9 @@ const SCHEMA = {
   Tareas: ['id', 'descripcion', 'categoriaId', 'fecha', 'hecho', 'orden', 'padreId', 'updatedAt', 'eliminado', 'cuadrante',
     // Repetición (mismo formato que la Agenda de Gestión): recurrencia es un texto JSON
     // (vacío = no se repite); fechasHechas y fechasOmitidas son fechas AAAA-MM-DD separadas por coma.
-    'recurrencia', 'fechasHechas', 'fechasOmitidas'],
+    'recurrencia', 'fechasHechas', 'fechasOmitidas',
+    // Hora opcional de la tarea (HH:MM, 24 horas). horaFin solo si hay horaInicio.
+    'horaInicio', 'horaFin'],
   // Tareas fijas (repetitivas). frecuencia: diaria | semanal | mensual.
   // dias: semanal = números separados por coma (1 lunes ... 7 domingo); mensual = día del mes.
   // desde y ultimoHecho son fechas AAAA-MM-DD. Las subtareas llevan padreId y repiten con su tarea.
