@@ -92,7 +92,7 @@ body {
 
 /* ---------- Formularios ---------- */
 label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
-input[type=url], input[type=password], input[type=text], input[type=date], select {
+input[type=url], input[type=password], input[type=text], input[type=date], input[type=time], select {
   width: 100%; padding: 12px; font-size: 16px; border: 1px solid var(--borde); border-radius: 10px; background: #fff;
 }
 input:focus { outline: 2px solid var(--cyan); outline-offset: 0; border-color: var(--acento); }
@@ -321,3 +321,7 @@ input.campo-error { border-color: var(--error); background: #fff5f5; }
 .fila-doble { display: flex; gap: 8px; }
 .fila-doble select { flex: 1; }
 .chip-cat.con-color, .muestra-cat { --cat: #e2e8f0; --cat-borde: #cbd5e1; }
+
+.bloque-hora { margin: 4px 0 8px; }
+.bloque-hora .fila-doble { margin-bottom: 6px; }
+.bloque-hora input[type=time] { width: 100%; }
