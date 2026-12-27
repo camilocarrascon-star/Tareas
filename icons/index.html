@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Compras</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Compras">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#FAF6F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1418" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="top">
+  <span>Compras</span>
+  <div class="hbtns">
+    <button id="gear" data-act="nav" data-id="config" aria-label="Configuración">⚙︎</button>
+    <button id="syncdot" data-act="sync-now" aria-label="Sincronizar"></button>
+  </div>
+</header>
+<main id="main"></main>
+<nav id="nav">
+  <button data-act="nav" data-id="productos">Productos</button>
+  <button data-act="nav" data-id="revision">Revisión<b id="badge" hidden></b></button>
+</nav>
+<script src="schema.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
