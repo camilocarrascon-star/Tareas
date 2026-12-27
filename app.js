@@ -604,6 +604,7 @@ function filaRapida(r, indice, total) {
 function filaSimple(r, indice, total, esSub) {
   const q = (!esSub && !r.hecho) ? cuadranteValido(r.cuadrante) : '';
   const fila = crearEl('div', 'fila' + (r.hecho ? ' hecha' : '') + (q ? ' con-q q-' + q : ''));
+  if (!esSub) { fila.dataset.hoja = 'Rapidas'; fila.dataset.id = r.id; }
 
   const casilla = crearEl('button', 'casilla' + (r.hecho ? ' marcada' : ''));
   casilla.type = 'button';
@@ -1992,6 +1993,7 @@ function tarjetaPlan(r) {
   const hecha = terminada(r);
   const q = cuadranteValido(r.cuadrante);
   const t = crearEl('div', 'tarjeta tarea-plan' + (hecha ? ' hecha' : '') + (q && !hecha ? ' con-qt q-' + q : ''));
+  t.dataset.hoja = 'Tareas'; t.dataset.id = r.id;
   const subs = subtareasPlan(r.id);
 
   // 1) Descripción
@@ -2593,6 +2595,7 @@ function gruposResumen() {
 function filaResumen(r) {
   const q = cuadranteValido(r.cuadrante);
   const fila = crearEl('div', 'fila fila-resumen');
+  fila.dataset.hoja = 'Tareas'; fila.dataset.id = r.id;
   const c = crearEl('button', 'casilla');
   c.type = 'button';
   c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', 'false'); c.setAttribute('aria-label', 'Marcar como hecha');
@@ -2669,8 +2672,9 @@ function bloqueResumen(titulo, lista, clase, vacio) {
 }
 
 // Filas de Rápidas y Fijas dentro del Resumen (se marcan desde aquí).
-function filaResumenSimple(texto, metaChips, hecha, alMarcar, alAbrir) {
+function filaResumenSimple(texto, metaChips, hecha, alMarcar, alAbrir, hoja, id) {
   const fila = crearEl('div', 'fila fila-resumen');
+  if (hoja) { fila.dataset.hoja = hoja; fila.dataset.id = id; }
   const c = crearEl('button', 'casilla');
   c.type = 'button';
   c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', 'false'); c.setAttribute('aria-label', 'Marcar como hecha');
@@ -2740,7 +2744,7 @@ function renderizarResumen() {
     chips.push(crearEl('span', 'chip chip-fecha' + (e.occ === hoy ? ' hoy' : ' atrasada'), e.occ === hoy ? 'Toca hoy' : 'Pendiente desde ' + textoFecha(e.occ).toLowerCase()));
     const subs = subtareasFija(f.id);
     if (subs.length) chips.push(crearEl('span', 'chip vacio', subs.filter(function (s) { return subtareaFijaHecha(s, f, hoy); }).length + '/' + subs.length + ' subtareas'));
-    return filaResumenSimple(f.texto, chips, false, function () { alternarFija(f.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Fijas'); });
+    return filaResumenSimple(f.texto, chips, false, function () { alternarFija(f.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Fijas'); }, 'Fijas', f.id);
   });
   cont.appendChild(bloqueResumenFilas('Fijas pendientes', filasFijas, 'resumen-fijas', 'Todas las fijas al día.'));
 
@@ -2750,7 +2754,7 @@ function renderizarResumen() {
     if (q) { const p = crearEl('span', 'chip chip-q q-' + q); p.appendChild(crearEl('span', 'punto-mini')); p.appendChild(document.createTextNode(datosCuadrante(q).nombre)); chips.push(p); }
     const subs = subtareasRapidas(r.id);
     if (subs.length) chips.push(crearEl('span', 'chip vacio', subs.filter(function (s) { return s.hecho; }).length + '/' + subs.length + ' subtareas'));
-    return filaResumenSimple(r.texto, chips, false, function () { alternarHecho(r.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Rapidas'); });
+    return filaResumenSimple(r.texto, chips, false, function () { alternarHecho(r.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Rapidas'); }, 'Rapidas', r.id);
   });
   cont.appendChild(bloqueResumenFilas('Rápidas pendientes', filasRapidas, 'resumen-rapidas', 'No hay rápidas pendientes.'));
 
@@ -3015,6 +3019,7 @@ function renderizarFijas(forzar) {
     const subs = subtareasFija(f.id);
     const bloque = crearEl('div', 'bloque-tarea');
     const fila = crearEl('div', 'fila fila-fija' + (hecha ? ' hecha' : ''));
+    fila.dataset.hoja = 'Fijas'; fila.dataset.id = f.id;
     const c = crearEl('button', 'casilla' + (hecha ? ' marcada' : ''));
     c.type = 'button';
     c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', hecha ? 'true' : 'false');
