@@ -239,6 +239,7 @@ async function sincronizar(completa) {
 
     limpiarEnviados(envio.versiones);
     fusionarRemoto(resp.datos || {});
+    migrarMarcasAntiguas();
     meta.lastSync = resp.serverTime;
     meta.schemaKey = llaveEsquema;
     guardarMeta();
@@ -290,8 +291,17 @@ function irA(nombre) {
     if (sec) sec.style.display = p === nombre ? 'block' : 'none';
     if (nav) nav.classList.toggle('activo', p === nombre);
   });
+  marcarNavInicio();
   window.scrollTo(0, 0);
   renderizar();
+}
+
+// Resumen y Matriz son dos botones del menú que comparten la pantalla de Inicio.
+function marcarNavInicio() {
+  ['Resumen', 'Matriz'].forEach(function (v) {
+    const n = document.getElementById('nav' + v);
+    if (n) n.classList.toggle('activo', pantallaActual === 'Inicio' && vistaInicio === v);
+  });
 }
 
 let temporizadorAviso = null;
@@ -727,7 +737,7 @@ function iniciarRapidas() {
 // Cada tarea (rápida o planificada) puede estar en uno de cuatro
 // cuadrantes, o sin clasificar. Las subtareas y las hechas no entran.
 // ============================================================
-let vistaInicio = 'Matriz';
+let vistaInicio = 'Resumen';
 
 function cuadranteValido(v) {
   return CUADRANTES.some(function (c) { return c.id === v; }) ? v : '';
@@ -744,7 +754,7 @@ function itemsMatriz() {
     items.push({ hoja: 'Rapidas', id: r.id, texto: r.texto, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Rápida', fecha: '' });
   });
   db.Tareas.forEach(function (r) {
-    if (r.eliminado || r.padreId || r.hecho) return;
+    if (r.eliminado || r.padreId || terminada(r)) return;
     items.push({ hoja: 'Tareas', id: r.id, texto: r.descripcion, cuadrante: cuadranteValido(r.cuadrante), orden: r.orden, origen: 'Planificada', fecha: fechaEfectiva(r) });
   });
   return items.sort(function (a, b) { return (a.orden - b.orden) || (a.id < b.id ? -1 : 1); });
@@ -887,14 +897,13 @@ function mostrarVistaInicio(vista) {
   vistaInicio = vista;
   document.getElementById('vistaResumen').style.display = vista === 'Resumen' ? 'block' : 'none';
   document.getElementById('vistaMatriz').style.display = vista === 'Matriz' ? 'block' : 'none';
-  document.getElementById('pestanaResumen').classList.toggle('activa', vista === 'Resumen');
-  document.getElementById('pestanaMatriz').classList.toggle('activa', vista === 'Matriz');
+  marcarNavInicio();
   renderizarMatriz();
 }
 
 function iniciarMatriz() {
-  document.querySelectorAll('.pestana').forEach(function (b) {
-    b.addEventListener('click', function () { mostrarVistaInicio(b.getAttribute('data-vista')); });
+  document.querySelectorAll('.nav-item[data-vista]').forEach(function (b) {
+    b.addEventListener('click', function () { irA('Inicio'); mostrarVistaInicio(b.getAttribute('data-vista')); });
   });
   mostrarVistaInicio(vistaInicio);
 }
@@ -1070,8 +1079,10 @@ function colorHexValido(c) { return /^#[0-9a-fA-F]{6}$/.test(String(c || '')); }
 function pintarCategoria(el, id) {
   const c = buscarCategoria(id);
   const hex = c && colorHexValido(c.color) ? c.color : '#94a3b8';
-  el.style.setProperty('--cat', 'color-mix(in srgb, ' + hex + ' 28%, white)');
-  el.style.setProperty('--cat-borde', 'color-mix(in srgb, ' + hex + ' 60%, white)');
+  el.style.setProperty('--cat-solido', hex);
+  el.style.setProperty('--cat', 'color-mix(in srgb, ' + hex + ' 18%, transparent)');
+  el.style.setProperty('--cat-borde', 'color-mix(in srgb, ' + hex + ' 55%, transparent)');
+  el.style.setProperty('--cat-texto', 'color-mix(in srgb, ' + hex + ' 65%, white)');
 }
 
 function hayEntradaActivaEn(idContenedor) {
@@ -1116,6 +1127,10 @@ function iniciarCategorias() { renderizarCategorias(); }
 const TIPOS_REPETICION = ['semanal', 'mensual', 'mensual_personalizada', 'anual'];
 const NOMBRES_DIA_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
+// En el mismo texto JSON viajan también (solo dentro de esta app, sin columnas nuevas):
+//   hasta  "AAAA-MM-DD": último día de la serie (por defecto, la fecha de inicio más un año)
+//   marcas {"AAAA-MM-DD": [ids de subtareas hechas ese día]}: marcas de subtareas por fecha
+// En el mensaje a la Agenda estos dos campos van aparte (extra.hasta y extra.subtareasPorFecha).
 function parseRec(r) {
   const t = String((r && r.recurrencia) || '').trim();
   if (!t) return null;
@@ -1124,6 +1139,98 @@ function parseRec(r) {
     if (o && TIPOS_REPETICION.indexOf(o.tipo) >= 0) return o;
   } catch (e) { }
   return null;
+}
+// Texto JSON canónico de una repetición (mismo orden de claves siempre).
+function recTexto(rec) {
+  const o = { tipo: rec.tipo };
+  if (rec.tipo === 'mensual_personalizada') { o.diaSemana = Number(rec.diaSemana); o.semanaDelMes = Number(rec.semanaDelMes); }
+  if (fechaValida(rec.hasta)) o.hasta = rec.hasta;
+  const m = {};
+  Object.keys(rec.marcas || {}).sort().forEach(function (f) {
+    const l = Array.isArray(rec.marcas[f]) ? rec.marcas[f].filter(function (x, i, a) { return x && a.indexOf(x) === i; }) : [];
+    if (fechaValida(f) && l.length) m[f] = l;
+  });
+  if (Object.keys(m).length) o.marcas = m;
+  return JSON.stringify(o);
+}
+// Solo el tipo de repetición (lo que entiende la Agenda).
+function recSolo(rec) {
+  const o = { tipo: rec.tipo };
+  if (rec.tipo === 'mensual_personalizada') { o.diaSemana = Number(rec.diaSemana); o.semanaDelMes = Number(rec.semanaDelMes); }
+  return o;
+}
+function fechaMasUnAnio(iso) {
+  const p = iso.split('-').map(Number);
+  const y = p[0] + 1;
+  return fechaDeNumeros(y, p[1], p[1] === 2 && p[2] === 29 && !esBisiesto(y) ? 28 : p[2]);
+}
+// Último día de la serie: el guardado, o la fecha de inicio más un año.
+function hastaDe(r) {
+  const rec = parseRec(r);
+  if (!rec || !fechaValida(r.fecha)) return '';
+  return fechaValida(rec.hasta) && rec.hasta >= r.fecha ? rec.hasta : fechaMasUnAnio(r.fecha);
+}
+function marcasDe(r) {
+  const rec = parseRec(r);
+  return rec && rec.marcas && typeof rec.marcas === 'object' ? rec.marcas : {};
+}
+function quitarFecha(lista, f) { return listaFechas(lista).filter(function (x) { return x !== f; }).join(','); }
+// Una serie sin repeticiones pendientes (llegó a su "hasta") cuenta como terminada.
+function terminada(r) {
+  if (r.hecho) return true;
+  return !!(parseRec(r) && fechaValida(r.fecha) && !proximaPendiente(r));
+}
+// Id de una subtarea en los mensajes con la Agenda. Las copias creadas al separar una serie
+// guardan "idPadre~idOriginal" para no repetir la clave de la hoja.
+function idMensajeSub(s) {
+  const i = String(s.id).lastIndexOf('~');
+  return i >= 0 ? String(s.id).slice(i + 1) : String(s.id);
+}
+// Fecha de la que se muestran las marcas de las subtareas de una tarea que se repite.
+function fechaMarcas(r) {
+  const p = proximaPendiente(r);
+  if (p) return p;
+  const h = listaFechas(r.fechasHechas).sort();
+  return h.length ? h[h.length - 1] : r.fecha;
+}
+function subHecha(s, padre) {
+  const p = padre || buscar('Tareas', s.padreId);
+  if (p && parseRec(p)) {
+    const l = marcasDe(p)[fechaMarcas(p)];
+    return !!(l && l.indexOf(idMensajeSub(s)) >= 0);
+  }
+  return !!s.hecho;
+}
+// Versiones anteriores guardaban las marcas de subtareas de una tarea que se repite en cada
+// subtarea ("hecho"). Ahora son por fecha: se pasan a la repetición vigente y se limpian.
+function migrarMarcasAntiguas() {
+  planPrincipales().forEach(function (p) {
+    const rec = parseRec(p);
+    if (!rec) return;
+    const marcadas = subtareasPlan(p.id).filter(function (s) { return s.hecho; });
+    if (!marcadas.length) return;
+    const f = fechaMarcas(p);
+    if (fechaValida(f)) {
+      const marcas = JSON.parse(JSON.stringify(marcasDe(p)));
+      const l = (marcas[f] || []).slice();
+      marcadas.forEach(function (s) { const id = idMensajeSub(s); if (l.indexOf(id) < 0) l.push(id); });
+      marcas[f] = l;
+      rec.marcas = marcas;
+      guardarRegistro('Tareas', Object.assign({}, p, { recurrencia: recTexto(rec) }));
+    }
+    marcadas.forEach(function (s) { guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', s.id), { hecho: 0 })); });
+  });
+}
+function alternarMarcaSub(padre, s) {
+  const rec = parseRec(padre);
+  const f = fechaMarcas(padre);
+  if (!rec || !fechaValida(f)) return;
+  const marcas = JSON.parse(JSON.stringify(marcasDe(padre)));
+  const l = (marcas[f] || []).slice(), id = idMensajeSub(s), i = l.indexOf(id);
+  if (i >= 0) l.splice(i, 1); else l.push(id);
+  marcas[f] = l;
+  rec.marcas = marcas;
+  cambiarCampoPlan(padre.id, { recurrencia: recTexto(rec) });
 }
 function listaFechas(s) {
   return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(fechaValida);
@@ -1180,12 +1287,34 @@ function proximaPendiente(r) {
   const hechas = {}, omitidas = {};
   listaFechas(r.fechasHechas).forEach(function (f) { hechas[f] = true; });
   listaFechas(r.fechasOmitidas).forEach(function (f) { omitidas[f] = true; });
+  const hasta = hastaDe(r);
   let d = r.fecha;
   for (let i = 0; i < 2000 && d; i++) {
+    if (hasta && d > hasta) return '';
     if (!hechas[d] && !omitidas[d]) return d;
     d = siguienteRepeticion(rec, r.fecha, d);
   }
   return '';
+}
+
+// ¿La fecha f es una repetición de la serie que empieza en "ancla" y termina en "hasta"?
+function esOcurrencia(rec, ancla, hasta, f) {
+  let d = ancla;
+  for (let i = 0; i < 4000 && d; i++) {
+    if (d === f) return true;
+    if (d > f || d > hasta) return false;
+    d = siguienteRepeticion(rec, ancla, d);
+  }
+  return false;
+}
+
+// ¿F es el primer día de la serie? (no hay repeticiones hechas ni con marcas antes de F)
+function esPrimerDia(r, F) {
+  if (!F || F === r.fecha) return true;
+  const marcas = marcasDe(r);
+  const antes = listaFechas(r.fechasHechas).some(function (f) { return f < F; }) ||
+    Object.keys(marcas).some(function (f) { return f < F && marcas[f] && marcas[f].length; });
+  return !antes;
 }
 
 // Fecha que cuenta para atrasadas, hoy y próximos 7 días.
@@ -1272,8 +1401,8 @@ function porFecha(a, b) {
 }
 
 function pasaFiltros(r) {
-  if (filtros.estado === 'pendientes' && r.hecho) return false;
-  if (filtros.estado === 'hechas' && !r.hecho) return false;
+  if (filtros.estado === 'pendientes' && terminada(r)) return false;
+  if (filtros.estado === 'hechas' && !terminada(r)) return false;
   if (filtros.categoria) {
     const tiene = !!nombreCategoria(r.categoriaId);
     if (filtros.categoria === '__sin') { if (tiene) return false; }
@@ -1330,17 +1459,17 @@ function cambiarCampoPlan(id, cambios) {
 }
 
 // Completa una tarea planificada. Si se repite, marca como hecha la repetición vigente
-// (agrega su fecha a fechasHechas) y las subtareas vuelven a pendiente para la siguiente.
+// (agrega su fecha a fechasHechas). Las marcas de las subtareas son de cada fecha, así que
+// la siguiente repetición parte con todas pendientes sin tocar nada.
 function completarRepeticion(id) {
   const r = buscar('Tareas', id);
   const f = r && proximaPendiente(r);
   if (!r || !f) return;
-  const copias = [r].concat(subtareasPlan(id)).map(function (x) { return Object.assign({}, x); });
-  subtareasPlan(id).forEach(function (s) { if (s.hecho) guardarRegistro('Tareas', Object.assign({}, s, { hecho: 0 })); });
-  guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', id), { fechasHechas: sumarFecha(r.fechasHechas, f) }));
+  const copia = Object.assign({}, r);
+  guardarRegistro('Tareas', Object.assign({}, r, { fechasHechas: sumarFecha(r.fechasHechas, f) }));
   refrescarListas();
   mostrarAvisoFlotante('Hecha la repetición del ' + textoFecha(f).toLowerCase(), 'Deshacer', function () {
-    copias.forEach(function (c) { guardarRegistro('Tareas', c); });
+    guardarRegistro('Tareas', copia);
     refrescarListas();
   });
 }
@@ -1350,6 +1479,7 @@ function completarPlanificada(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
   if (!r.padreId && parseRec(r)) { completarRepeticion(id); return; }
+  if (r.padreId) { const p = buscar('Tareas', r.padreId); if (p && parseRec(p)) { alternarMarcaSub(p, r); return; } }
   cambiarCampoPlan(id, { hecho: 1 });
   if (!r.padreId) mostrarAvisoFlotante('Tarea completada', 'Deshacer', function () { cambiarCampoPlan(id, { hecho: 0 }); });
 }
@@ -1358,6 +1488,7 @@ function alternarHechoPlan(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
   if (!r.padreId && parseRec(r)) { completarRepeticion(id); return; }
+  if (r.padreId) { const p = buscar('Tareas', r.padreId); if (p && parseRec(p)) { alternarMarcaSub(p, r); return; } }
   const marcar = r.hecho ? 0 : 1;
   cambiarCampoPlan(id, { hecho: marcar });
   if (marcar && !r.padreId && filtros.estado === 'pendientes') {
@@ -1369,14 +1500,17 @@ function guardarDescripcionPlan(id, valor) {
   const r = buscar('Tareas', id);
   const texto = String(valor || '').trim();
   editandoPlanId = null;
-  if (r && texto && texto !== r.descripcion) guardarRegistro('Tareas', Object.assign({}, r, { descripcion: texto }));
-  else if (r && !texto) mostrarAvisoFlotante('La descripción no puede quedar vacía. Se dejó la anterior.');
+  if (r && texto && texto !== r.descripcion) {
+    if (!r.padreId && parseRec(r)) { cambiarPlanConAlcance(id, { descripcion: texto }); return; }
+    guardarRegistro('Tareas', Object.assign({}, r, { descripcion: texto }));
+  } else if (r && !texto) mostrarAvisoFlotante('La descripción no puede quedar vacía. Se dejó la anterior.');
   refrescarListas();
 }
 
 function pedirBorrarPlan(id) {
   const r = buscar('Tareas', id);
   if (!r) return;
+  if (!r.padreId && parseRec(r)) { abrirBorradoRepetida(r); return; }
   const subs = r.padreId ? [] : subtareasPlan(id);
   confirmarBorrado(r.padreId ? '¿Borrar esta subtarea?' : '¿Borrar esta tarea?',
     '"' + r.descripcion + '"' + (subs.length ? '. También se borrarán sus ' + subs.length + ' subtarea(s).' : ''),
@@ -1393,6 +1527,214 @@ function borrarPlan(id) {
   mostrarAvisoFlotante('Tarea borrada', 'Deshacer', function () { restaurarRegistros('Tareas', copias); });
 }
 
+// ---------- Tareas que se repiten: cambiar solo una fecha o la serie desde una fecha ----------
+// Dos opciones, iguales a las de la Agenda (los mensajes que resultan son los mismos):
+//  - Solo esa fecha: la serie omite ese día (y pierde sus marcas) y nace una tarea suelta
+//    con los cambios y con las subtareas de ese día.
+//  - Esa fecha y las siguientes: si es el primer día se modifica la misma tarea; si no, la serie
+//    vieja termina el día anterior (hasta) y nace una serie nueva con las fechas desde F en adelante.
+// F es la repetición pendiente que se está viendo.
+function copiasConHijas(r) {
+  return [r].concat(db.Tareas.filter(function (h) { return h.padreId === r.id; })).map(function (x) { return Object.assign({}, x); });
+}
+
+// c: cambios pedidos. Campos posibles: descripcion, categoriaId, cuadrante, fecha, horaInicio,
+// horaFin, rec ({tipo, diaSemana, semanaDelMes}), hasta.
+function prepararCambioRepetida(r, c) {
+  const F = proximaPendiente(r);
+  const Fr = F || r.fecha;
+  const rec0 = parseRec(r);
+  const hi = normalizarHora(r.horaInicio);
+  const dif = function (k, actual) { return c[k] !== undefined && String(c[k]) !== String(actual); };
+  const difDia = dif('descripcion', r.descripcion) || dif('categoriaId', r.categoriaId || '') ||
+    (c.fecha !== undefined && c.fecha !== Fr) ||
+    dif('horaInicio', hi) || dif('horaFin', hi ? normalizarHora(r.horaFin) : '');
+  let difSerie = false;
+  if (c.rec && rec0) difSerie = recTexto(c.rec) !== recTexto(recSolo(rec0));
+  if (fechaValida(c.hasta) && c.hasta !== hastaDe(r)) difSerie = true;
+  const difCuadrante = dif('cuadrante', cuadranteValido(r.cuadrante));
+  let tipo;
+  if (!difDia && !difSerie) tipo = difCuadrante ? 'cuadrante' : 'nada';
+  else if (difSerie || !F) tipo = 'serie';
+  else tipo = 'preguntar';
+  return { tipo: tipo, F: Fr };
+}
+
+function aplicarFechaSola(r, F, c) {
+  const rec = parseRec(r);
+  const marcas = JSON.parse(JSON.stringify(marcasDe(r)));
+  const marcasF = marcas[F] || [];
+  const estabaHecha = listaFechas(r.fechasHechas).indexOf(F) >= 0;
+  delete marcas[F];
+  rec.marcas = marcas;
+  const hijas = subtareasPlan(r.id);
+  guardarRegistro('Tareas', Object.assign({}, r, {
+    fechasOmitidas: sumarFecha(r.fechasOmitidas, F), fechasHechas: quitarFecha(r.fechasHechas, F), recurrencia: recTexto(rec)
+  }));
+  const orden = planPrincipales().reduce(function (m, t) { return Math.max(m, t.orden); }, 0) + 1;
+  const hi = c.horaInicio !== undefined ? c.horaInicio : r.horaInicio;
+  const nueva = guardarRegistro('Tareas', {
+    id: nuevoId('tar'),
+    descripcion: c.descripcion !== undefined ? c.descripcion : r.descripcion,
+    categoriaId: c.categoriaId !== undefined ? c.categoriaId : r.categoriaId,
+    cuadrante: c.cuadrante !== undefined ? c.cuadrante : r.cuadrante,
+    fecha: fechaValida(c.fecha) ? c.fecha : F, hecho: estabaHecha ? 1 : 0, orden: orden, padreId: '', eliminado: 0,
+    recurrencia: '', fechasHechas: '', fechasOmitidas: '',
+    horaInicio: normalizarHora(hi), horaFin: normalizarHora(hi) ? normalizarHora(c.horaFin !== undefined ? c.horaFin : r.horaFin) : ''
+  });
+  hijas.forEach(function (s) {
+    const sid = idMensajeSub(s);
+    guardarRegistro('Tareas', { id: nueva.id + '~' + sid, descripcion: s.descripcion, categoriaId: '', fecha: '', hecho: marcasF.indexOf(sid) >= 0 ? 1 : 0, orden: s.orden, padreId: nueva.id, eliminado: 0, cuadrante: '' });
+  });
+  return { creados: [nueva.id], mensaje: 'La repetición del ' + textoFecha(F).toLowerCase() + ' quedó como tarea aparte' };
+}
+
+function aplicarDesdeFecha(r, F, c) {
+  const rec0 = parseRec(r);
+  const recNuevo = c.rec ? recSolo(c.rec) : recSolo(rec0);
+  const Fb = F || r.fecha;
+  const X = fechaValida(c.fecha) ? c.fecha : Fb;
+  if (F && X < F) return { error: 'La nueva fecha de inicio no puede ser anterior al ' + textoFecha(F).toLowerCase() + '.' };
+  const hastaViejo = hastaDe(r);
+  const hastaNuevo = fechaValida(c.hasta) ? c.hasta : (hastaViejo > X ? hastaViejo : fechaMasUnAnio(X));
+  if (hastaNuevo < X) return { error: 'El último día de la serie no puede ser anterior a su inicio.' };
+  const marcas = marcasDe(r);
+  const conMarcas = listaFechas(r.fechasHechas).concat(Object.keys(marcas).filter(function (f) { return marcas[f] && marcas[f].length; })).filter(function (f) { return f >= Fb; });
+  for (let i = 0; i < conMarcas.length; i++) {
+    if (!esOcurrencia(recNuevo, X, hastaNuevo, conMarcas[i])) {
+      return { error: 'No se puede hacer este cambio porque el día ' + textoFecha(conMarcas[i]).toLowerCase() + ' ya tiene marcas y quedaría en un día que la serie nueva ya no tiene. Cambia solo la hora u otro dato que no mueva los días.' };
+    }
+  }
+  const campos = {
+    descripcion: c.descripcion !== undefined ? c.descripcion : r.descripcion,
+    categoriaId: c.categoriaId !== undefined ? c.categoriaId : r.categoriaId,
+    cuadrante: c.cuadrante !== undefined ? c.cuadrante : r.cuadrante
+  };
+  const hi = normalizarHora(c.horaInicio !== undefined ? c.horaInicio : r.horaInicio);
+  campos.horaInicio = hi;
+  campos.horaFin = hi ? normalizarHora(c.horaFin !== undefined ? c.horaFin : r.horaFin) : '';
+
+  if (esPrimerDia(r, F)) {
+    const rec = Object.assign({}, recNuevo, { hasta: hastaNuevo, marcas: marcas });
+    guardarRegistro('Tareas', Object.assign({}, r, campos, { fecha: X, recurrencia: recTexto(rec), hecho: 0 }));
+    return { creados: [], mensaje: 'Serie modificada' };
+  }
+  // Se corta la serie vieja el día anterior y las fechas desde F pasan a la serie nueva.
+  const marcasViejas = {}, marcasNuevas = {};
+  Object.keys(marcas).forEach(function (f) { (f < F ? marcasViejas : marcasNuevas)[f] = marcas[f]; });
+  const hijas = subtareasPlan(r.id);
+  guardarRegistro('Tareas', Object.assign({}, r, {
+    fechasHechas: listaFechas(r.fechasHechas).filter(function (f) { return f < F; }).join(','),
+    fechasOmitidas: listaFechas(r.fechasOmitidas).filter(function (f) { return f < F; }).join(','),
+    recurrencia: recTexto(Object.assign({}, rec0, { hasta: sumarDias(F, -1), marcas: marcasViejas }))
+  }));
+  const orden = planPrincipales().reduce(function (m, t) { return Math.max(m, t.orden); }, 0) + 1;
+  const nueva = guardarRegistro('Tareas', Object.assign({
+    id: nuevoId('tar'), fecha: X, hecho: 0, orden: orden, padreId: '', eliminado: 0,
+    recurrencia: recTexto(Object.assign({}, recNuevo, { hasta: hastaNuevo, marcas: marcasNuevas })),
+    fechasHechas: listaFechas(r.fechasHechas).filter(function (f) { return f >= F; }).join(','),
+    fechasOmitidas: listaFechas(r.fechasOmitidas).filter(function (f) { return f >= F; }).join(',')
+  }, campos));
+  hijas.forEach(function (s) {
+    guardarRegistro('Tareas', { id: nueva.id + '~' + idMensajeSub(s), descripcion: s.descripcion, categoriaId: '', fecha: '', hecho: 0, orden: s.orden, padreId: nueva.id, eliminado: 0, cuadrante: '' });
+  });
+  return { creados: [nueva.id], mensaje: 'La serie termina el ' + textoFecha(sumarDias(F, -1)).toLowerCase() + ' y la nueva empieza el ' + textoFecha(X).toLowerCase() };
+}
+
+// Devuelve '' si todo salió bien o el mensaje de por qué no se pudo.
+function ejecutarCambioRepetida(r0, c, alcance) {
+  const r = buscar('Tareas', r0.id);
+  if (!r) return '';
+  const plan = prepararCambioRepetida(r, c);
+  if (plan.tipo === 'nada') return '';
+  if (plan.tipo === 'cuadrante') { cambiarCampoPlan(r.id, { cuadrante: c.cuadrante }); return ''; }
+  const copias = copiasConHijas(r);
+  const res = (alcance === 'fecha' && plan.tipo === 'preguntar') ? aplicarFechaSola(r, plan.F, c) : aplicarDesdeFecha(r, plan.F, c);
+  if (res.error) return res.error;
+  refrescarListas();
+  mostrarAvisoFlotante(res.mensaje, 'Deshacer', function () {
+    copias.forEach(function (x) { guardarRegistro('Tareas', x); });
+    res.creados.forEach(function (id) {
+      db.Tareas.filter(function (h) { return h.padreId === id; }).forEach(function (h) { borrarRegistro('Tareas', h.id); });
+      borrarRegistro('Tareas', id);
+    });
+    refrescarListas();
+  });
+  return '';
+}
+
+// Pregunta a qué repeticiones se aplica el cambio. alElegir('fecha' | 'serie') devuelve un error o ''.
+function bloqueAlcance(F, alElegir, alCancelar) {
+  const b = crearEl('div', 'bloque-alcance');
+  b.appendChild(crearEl('div', 'subtitulo-alerta', 'Esta tarea se repite'));
+  b.appendChild(crearEl('p', 'texto-suave', '¿A cuáles repeticiones se aplica el cambio?'));
+  const err = crearEl('div', 'aviso-formulario'); err.style.display = 'none';
+  function elegir(a) {
+    const e = alElegir(a);
+    if (e) { err.textContent = e; err.style.display = 'block'; }
+  }
+  b.appendChild(botonHoja('Solo la del ' + textoFecha(F).toLowerCase(), 'boton-secundario', function () { elegir('fecha'); }));
+  b.appendChild(botonHoja('Esa y las siguientes', 'boton-secundario', function () { elegir('serie'); }));
+  b.appendChild(err);
+  b.appendChild(botonHoja('Volver', '', alCancelar));
+  return b;
+}
+
+function abrirAlcanceHoja(r, c, F) {
+  const caja = crearHoja('Modificar tarea que se repite', r.descripcion);
+  caja.appendChild(bloqueAlcance(F, function (a) {
+    const e = ejecutarCambioRepetida(r, c, a);
+    if (!e) cerrarHoja();
+    return e;
+  }, function () { cerrarHoja(); refrescarListas(); }));
+}
+
+// Cambio simple (categoría, nombre, fecha, hora): si la tarea se repite, antes se pregunta el alcance.
+function cambiarPlanConAlcance(id, cambios) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  if (r.padreId || !parseRec(r)) { cambiarCampoPlan(id, cambios); return; }
+  const plan = prepararCambioRepetida(r, cambios);
+  if (plan.tipo === 'preguntar') { abrirAlcanceHoja(r, cambios, plan.F); return; }
+  const e = ejecutarCambioRepetida(r, cambios, 'serie');
+  if (e) mostrarAvisoFlotante(e);
+  refrescarListas();
+}
+
+function omitirRepeticion(id, F) {
+  const r = buscar('Tareas', id);
+  if (!r) return;
+  const copia = Object.assign({}, r);
+  cambiarCampoPlan(id, { fechasOmitidas: sumarFecha(r.fechasOmitidas, F) });
+  mostrarAvisoFlotante('Repetición omitida', 'Deshacer', function () { guardarRegistro('Tareas', copia); refrescarListas(); });
+}
+
+// Corta la serie: la última repetición es el día anterior a F y se limpian las fechas desde F.
+function cortarSerieDesde(r, F) {
+  const rec = parseRec(r);
+  const copia = Object.assign({}, r);
+  const marcas = {};
+  Object.keys(marcasDe(r)).forEach(function (f) { if (f < F) marcas[f] = marcasDe(r)[f]; });
+  guardarRegistro('Tareas', Object.assign({}, r, {
+    fechasHechas: listaFechas(r.fechasHechas).filter(function (f) { return f < F; }).join(','),
+    fechasOmitidas: listaFechas(r.fechasOmitidas).filter(function (f) { return f < F; }).join(','),
+    recurrencia: recTexto(Object.assign({}, rec, { hasta: sumarDias(F, -1), marcas: marcas }))
+  }));
+  refrescarListas();
+  mostrarAvisoFlotante('La serie termina el ' + textoFecha(sumarDias(F, -1)).toLowerCase(), 'Deshacer', function () { guardarRegistro('Tareas', copia); refrescarListas(); });
+}
+
+function abrirBorradoRepetida(r) {
+  const F = proximaPendiente(r);
+  const caja = crearHoja('¿Qué quieres borrar?', r.descripcion);
+  const col = crearEl('div', 'bloque-alcance');
+  if (F) col.appendChild(botonHoja('Solo la repetición del ' + textoFecha(F).toLowerCase(), 'boton-secundario', function () { cerrarHoja(); omitirRepeticion(r.id, F); }));
+  if (F && !esPrimerDia(r, F)) col.appendChild(botonHoja('Esa y las siguientes', 'boton-secundario', function () { cerrarHoja(); cortarSerieDesde(r, F); }));
+  col.appendChild(botonHoja('Toda la serie', 'boton-peligro', function () { cerrarHoja(); borrarPlan(r.id); }));
+  col.appendChild(botonHoja('Cancelar', '', cerrarHoja));
+  caja.appendChild(col);
+}
+
 // ---------- Selectores en hojas inferiores ----------
 function abrirSelectorCategoria(id) {
   const r = buscar('Tareas', id);
@@ -1406,7 +1748,7 @@ function abrirSelectorCategoria(id) {
     b.type = 'button';
     if (o.conColor) { const mc = crearEl('span', 'muestra-cat'); pintarCategoria(mc, o.id); b.appendChild(mc); }
     b.appendChild(crearEl('b', '', o.nombre));
-    b.addEventListener('click', function () { cerrarHoja(); cambiarCampoPlan(id, { categoriaId: o.id }); });
+    b.addEventListener('click', function () { cerrarHoja(); cambiarPlanConAlcance(id, { categoriaId: o.id }); });
     caja.appendChild(b);
   });
   caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
@@ -1419,17 +1761,15 @@ function abrirSelectorFecha(id) {
   const prox = rep ? proximaPendiente(r) : '';
   const caja = crearHoja(rep ? 'Fecha de la serie' : 'Fecha', r.descripcion);
   if (rep) {
-    caja.appendChild(crearEl('p', 'texto-suave', textoRepeticion(r) + '. Próxima: ' + (prox ? textoFecha(prox).toLowerCase() : 'sin repeticiones pendientes') + '. La fecha de abajo es la primera repetición.'));
+    caja.appendChild(crearEl('p', 'texto-suave', textoRepeticion(r) + ', hasta el ' + textoFecha(hastaDe(r)).toLowerCase() + '. ' + (prox ? 'La fecha de abajo es la de la próxima repetición.' : 'No quedan repeticiones pendientes.')));
     if (prox) caja.appendChild(botonHoja('Omitir la repetición del ' + textoFecha(prox).toLowerCase(), 'boton-secundario', function () {
       cerrarHoja();
-      const copia = Object.assign({}, buscar('Tareas', id));
-      cambiarCampoPlan(id, { fechasOmitidas: sumarFecha(r.fechasOmitidas, prox) });
-      mostrarAvisoFlotante('Repetición omitida', 'Deshacer', function () { guardarRegistro('Tareas', copia); refrescarListas(); });
+      omitirRepeticion(id, prox);
     }));
   }
   const campo = crearEl('input');
   campo.type = 'date';
-  campo.value = fechaValida(r.fecha) ? r.fecha : '';
+  campo.value = rep ? (prox || (fechaValida(r.fecha) ? r.fecha : '')) : (fechaValida(r.fecha) ? r.fecha : '');
   caja.appendChild(campo);
   const accesos = crearEl('div', 'accesos-fecha');
   accesos.appendChild(botonHoja('Hoy', '', function () { campo.value = hoyISO(); }));
@@ -1448,7 +1788,7 @@ function abrirSelectorFecha(id) {
     const error = horas.validar(hayFecha);
     if (error) { avisoH.textContent = error; avisoH.style.display = 'block'; return; }
     cerrarHoja();
-    if (hayFecha) cambiarCampoPlan(id, Object.assign({ fecha: campo.value }, horas.valores()));
+    if (hayFecha) cambiarPlanConAlcance(id, Object.assign({ fecha: campo.value }, horas.valores()));
     else cambiarCampoPlan(id, SIN_FECHA);
   }));
   const acc = crearEl('div', 'hoja-acciones');
@@ -1488,10 +1828,21 @@ function abrirFormularioPlan(r) {
   NOMBRES_DIA_SEMANA.forEach(function (n, i) { const op = crearEl('option', '', n); op.value = String(i); diaSem.appendChild(op); });
   bloquePers.appendChild(semMes); bloquePers.appendChild(diaSem);
   const ayudaRep = crearEl('p', 'ayuda', 'La fecha de arriba es la primera repetición. Hace falta para que se repita.');
+  const lHasta = crearEl('label', '', 'Se repite hasta (último día)');
+  const hasta = crearEl('input'); hasta.type = 'date';
+  const ayudaHasta = crearEl('p', 'ayuda', 'Si no la cambias, la serie dura un año desde la primera repetición.');
+  let hastaTocada = false;
+  hasta.addEventListener('change', function () { hastaTocada = true; });
+  function sugerirHasta() {
+    if (!hastaTocada && fechaValida(fecha.value)) hasta.value = fechaMasUnAnio(fecha.value);
+  }
   function actualizarRep() {
     bloquePers.style.display = rep.value === 'mensual_personalizada' ? 'flex' : 'none';
     ayudaRep.style.display = rep.value ? 'block' : 'none';
+    lHasta.style.display = hasta.style.display = ayudaHasta.style.display = rep.value ? 'block' : 'none';
+    sugerirHasta();
   }
+  fecha.addEventListener('change', sugerirHasta);
   rep.addEventListener('change', function () {
     actualizarRep();
     if (rep.value === 'mensual_personalizada' && fechaValida(fecha.value)) {
@@ -1511,7 +1862,16 @@ function abrirFormularioPlan(r) {
     cua.value = cuadranteValido(r.cuadrante);
     fecha.value = fechaValida(r.fecha) ? r.fecha : '';
     const rc = parseRec(r);
-    if (rc) { rep.value = rc.tipo; if (rc.tipo === 'mensual_personalizada') { semMes.value = String(rc.semanaDelMes); diaSem.value = String(rc.diaSemana); } }
+    if (rc) {
+      rep.value = rc.tipo;
+      if (rc.tipo === 'mensual_personalizada') { semMes.value = String(rc.semanaDelMes); diaSem.value = String(rc.diaSemana); }
+      // Se muestra la repetición vigente (la próxima pendiente) y el último día de la serie.
+      const vigente = proximaPendiente(r);
+      if (vigente) fecha.value = vigente;
+      hasta.value = hastaDe(r);
+      hastaTocada = true;
+      ayudaRep.textContent = 'Es una tarea que se repite: al guardar cambios de nombre, categoría, fecha u hora se te preguntará si valen solo para esta repetición o para ella y las siguientes.';
+    }
   } else if (filtros.categoria && filtros.categoria !== '__sin') {
     cat.value = filtros.categoria;
   }
@@ -1522,7 +1882,7 @@ function abrirFormularioPlan(r) {
   guardar.type = 'submit';
 
   actualizarRep();
-  [l1, desc, l2, cat, l3, cua, l4, fecha, horasF.contenedor, l5, rep, bloquePers, ayudaRep, aviso, guardar].forEach(function (x) { f.appendChild(x); });
+  [l1, desc, l2, cat, l3, cua, l4, fecha, horasF.contenedor, l5, rep, bloquePers, ayudaRep, lHasta, hasta, ayudaHasta, aviso, guardar].forEach(function (x) { f.appendChild(x); });
   f.addEventListener('submit', function (e) {
     e.preventDefault();
     const d = desc.value.trim();
@@ -1543,17 +1903,52 @@ function abrirFormularioPlan(r) {
     }
     const errorHora = horasF.validar(!!fechaOk);
     if (errorHora) { aviso.textContent = errorHora; aviso.style.display = 'block'; return; }
-    let recurrencia = '';
-    if (rep.value === 'mensual_personalizada') recurrencia = JSON.stringify({ tipo: rep.value, diaSemana: Number(diaSem.value), semanaDelMes: Number(semMes.value) });
-    else if (rep.value) recurrencia = JSON.stringify({ tipo: rep.value });
-    const datos = { descripcion: d, categoriaId: cat.value, cuadrante: cua.value, fecha: fechaOk, recurrencia: recurrencia };
-    Object.assign(datos, horasF.valores());
-    if (r && !catTocada) datos.categoriaId = r.categoriaId; // no pisar una categoría que ya no existe en la lista
+    let recNuevo = null;
+    if (rep.value === 'mensual_personalizada') recNuevo = { tipo: rep.value, diaSemana: Number(diaSem.value), semanaDelMes: Number(semMes.value) };
+    else if (rep.value) recNuevo = { tipo: rep.value };
+    let hastaOk = '';
+    if (recNuevo) {
+      hastaOk = fechaValida(hasta.value) ? hasta.value : fechaMasUnAnio(fechaOk);
+      if (hastaOk < fechaOk) {
+        aviso.textContent = 'El último día de la serie no puede ser anterior a la primera repetición.';
+        aviso.style.display = 'block';
+        hasta.classList.add('campo-error');
+        return;
+      }
+    }
+    const horasV = horasF.valores();
+    const catFinal = (r && !catTocada) ? r.categoriaId : cat.value; // no pisar una categoría que ya no existe en la lista
+    // Tarea que ya se repite y sigue repitiéndose: se pregunta si el cambio vale solo para esa fecha o para la serie.
+    if (r && parseRec(r) && recNuevo) {
+      const c = { descripcion: d, categoriaId: catFinal, cuadrante: cua.value, fecha: fechaOk, horaInicio: horasV.horaInicio, horaFin: horasV.horaFin, rec: recNuevo, hasta: hastaOk };
+      const plan = prepararCambioRepetida(r, c);
+      const terminar = function (alcance) {
+        const e = ejecutarCambioRepetida(r, c, alcance);
+        if (e) return e;
+        cerrarHoja();
+        refrescarListas();
+        return '';
+      };
+      if (plan.tipo === 'preguntar') {
+        guardar.style.display = 'none';
+        aviso.style.display = 'none';
+        const bloque = bloqueAlcance(plan.F, terminar, function () { bloque.remove(); guardar.style.display = ''; });
+        f.appendChild(bloque);
+        try { bloque.scrollIntoView({ block: 'nearest' }); } catch (e2) { }
+        return;
+      }
+      const e = terminar('serie');
+      if (e) { aviso.textContent = e; aviso.style.display = 'block'; }
+      return;
+    }
+    const recurrencia = recNuevo ? recTexto(Object.assign({}, recNuevo, { hasta: hastaOk })) : '';
+    const datos = { descripcion: d, categoriaId: catFinal, cuadrante: cua.value, fecha: fechaOk, recurrencia: recurrencia };
+    Object.assign(datos, horasV);
     if (r) {
       // Una tarea que se repite no usa "hecho"; al cambiar la pauta se parte de cero.
       if (recurrencia) datos.hecho = 0;
       if (!recurrencia) { datos.fechasHechas = ''; datos.fechasOmitidas = ''; }
-      if (recurrencia && recurrencia !== String(r.recurrencia || '') && !parseRec(r)) { datos.fechasHechas = ''; datos.fechasOmitidas = ''; }
+      if (recurrencia && !parseRec(r)) { datos.fechasHechas = ''; datos.fechasOmitidas = ''; }
     }
     let resultado;
     if (r) resultado = guardarRegistro('Tareas', Object.assign({}, buscar('Tareas', r.id), datos));
@@ -1594,8 +1989,9 @@ function renderizarPlanificadas(forzar) {
 }
 
 function tarjetaPlan(r) {
+  const hecha = terminada(r);
   const q = cuadranteValido(r.cuadrante);
-  const t = crearEl('div', 'tarjeta tarea-plan' + (r.hecho ? ' hecha' : '') + (q && !r.hecho ? ' con-qt q-' + q : ''));
+  const t = crearEl('div', 'tarjeta tarea-plan' + (hecha ? ' hecha' : '') + (q && !hecha ? ' con-qt q-' + q : ''));
   const subs = subtareasPlan(r.id);
 
   // 1) Descripción
@@ -1612,7 +2008,7 @@ function tarjetaPlan(r) {
   }
   const acc = crearEl('div', 'acciones');
   if (subs.length) acc.appendChild(botonPlegar(r.id, subs.length, function () { renderizarPlanificadas(true); }));
-  if (!r.hecho) acc.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
+  if (!hecha) acc.appendChild(botonIcono('', 'Agregar subtarea', '+', function () {
     fijarPlegada(r.id, false);
     subtareaPlanDe = subtareaPlanDe === r.id ? null : r.id;
     renderizarPlanificadas(true);
@@ -1640,8 +2036,8 @@ function tarjetaPlan(r) {
 
   const f = fechaEfectiva(r);
   const hoy = hoyISO();
-  const claseF = !f ? ' vacio' : (!r.hecho && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''));
-  const cF = crearEl('button', 'chip chip-fecha' + claseF, (parseRec(r) && f ? '↻ ' : '') + (f && !r.hecho && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f)) + (f && textoHora(r) ? ', ' + textoHora(r) : ''));
+  const claseF = !f ? ' vacio' : (!hecha && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''));
+  const cF = crearEl('button', 'chip chip-fecha' + claseF, (parseRec(r) && f ? '↻ ' : '') + (parseRec(r) && !f && fechaValida(r.fecha) ? 'Serie terminada' : (f && !hecha && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f))) + (f && textoHora(r) ? ', ' + textoHora(r) : ''));
   cF.type = 'button';
   cF.addEventListener('click', function () { abrirSelectorFecha(r.id); });
   chips.appendChild(cF);
@@ -1658,18 +2054,19 @@ function tarjetaPlan(r) {
 }
 
 function casillaPlan(r) {
-  const c = crearEl('button', 'casilla' + (r.hecho ? ' marcada' : ''));
+  const marcada = r.padreId ? subHecha(r) : terminada(r);
+  const c = crearEl('button', 'casilla' + (marcada ? ' marcada' : ''));
   c.type = 'button';
   c.setAttribute('role', 'checkbox');
-  c.setAttribute('aria-checked', r.hecho ? 'true' : 'false');
-  c.setAttribute('aria-label', r.hecho ? 'Marcar como pendiente' : 'Marcar como hecha');
-  if (r.hecho) c.textContent = '✓';
+  c.setAttribute('aria-checked', marcada ? 'true' : 'false');
+  c.setAttribute('aria-label', marcada ? 'Marcar como pendiente' : 'Marcar como hecha');
+  if (marcada) c.textContent = '✓';
   c.addEventListener('click', function () { alternarHechoPlan(r.id); });
   return c;
 }
 
 function filaSubtareaPlan(s) {
-  const fila = crearEl('div', 'fila' + (s.hecho ? ' hecha' : ''));
+  const fila = crearEl('div', 'fila' + (subHecha(s) ? ' hecha' : ''));
   fila.appendChild(casillaPlan(s));
   if (editandoPlanId === s.id) {
     fila.appendChild(campoEdicion(s.descripcion,
@@ -1763,27 +2160,6 @@ function iniciarPlanificadas() {
   renderizarPlanificadas(true);
 }
 
-// Botón central +: según la pantalla, agrega directo o pregunta qué agregar.
-function accionCentral() {
-  if (pantallaActual === 'Planificadas') { abrirNuevaPlanificada(); return; }
-  if (pantallaActual === 'Rapidas') {
-    if (vistaRapidas === 'Fijas') abrirFormularioFija(null); else document.getElementById('campoRapida').focus();
-    return;
-  }
-  const caja = crearHoja('¿Qué quieres agregar?');
-  const a = crearEl('button', 'opcion-q');
-  a.type = 'button';
-  const ta = crearEl('span'); ta.appendChild(crearEl('b', '', 'Tarea rápida')); ta.appendChild(crearEl('small', '', 'Solo el texto, como una lista'));
-  a.appendChild(ta);
-  a.addEventListener('click', function () { cerrarHoja(); irA('Rapidas'); document.getElementById('campoRapida').focus(); });
-  const b = crearEl('button', 'opcion-q');
-  b.type = 'button';
-  const tb = crearEl('span'); tb.appendChild(crearEl('b', '', 'Tarea planificada')); tb.appendChild(crearEl('small', '', 'Con categoría, cuadrante y fecha'));
-  b.appendChild(tb);
-  b.addEventListener('click', function () { cerrarHoja(); irA('Planificadas'); abrirNuevaPlanificada(); });
-  caja.appendChild(a); caja.appendChild(b);
-  caja.appendChild(crearEl('div', 'hoja-acciones')).appendChild(botonHoja('Cerrar', '', cerrarHoja));
-}
 
 // ============================================================
 // Conexión con la Agenda de Gestión (versión 2 del contrato)
@@ -1842,15 +2218,30 @@ function categoriaParaEnviar(r) {
 }
 
 function extraTarea(r) {
-  return {
+  const rec = parseRec(r);
+  const plantilla = subtareasPlan(r.id).map(function (s) {
+    return { id: idMensajeSub(s), texto: s.descripcion, hecha: rec ? false : !!s.hecho };
+  });
+  const extra = {
     categoria: categoriaParaEnviar(r),
-    recurrencia: parseRec(r) || { tipo: 'ninguna' },
+    recurrencia: rec ? recSolo(rec) : { tipo: 'ninguna' },
     fechasHechas: listaFechas(r.fechasHechas),
     fechasOmitidas: listaFechas(r.fechasOmitidas),
-    subtareas: subtareasPlan(r.id).map(function (s) { return { texto: s.descripcion, hecha: !!s.hecho }; }),
+    subtareas: plantilla,
+    hasta: rec ? hastaDe(r) : '',
     horaInicio: normalizarHora(r.horaInicio),
     horaFin: normalizarHora(r.horaInicio) ? normalizarHora(r.horaFin) : ''
   };
+  if (rec) {
+    // Marcas de subtareas de cada fecha (solo las fechas que tienen alguna marca).
+    const marcas = marcasDe(r), porFecha = {};
+    Object.keys(marcas).sort().forEach(function (f) {
+      if (!fechaValida(f) || !Array.isArray(marcas[f]) || !marcas[f].length) return;
+      porFecha[f] = plantilla.map(function (p) { return { id: p.id, texto: p.texto, hecha: marcas[f].indexOf(p.id) >= 0 }; });
+    });
+    extra.subtareasPorFecha = porFecha;
+  }
+  return extra;
 }
 
 // Resume lo que importa de un elemento (incluido extra completo), para no enviar dos veces lo mismo.
@@ -1995,11 +2386,30 @@ function aplicarElementoRecibido(e) {
   if (e.estado !== 'activa' || !fechaValida(e.fecha)) return false;
 
   const rec = x.recurrencia && TIPOS_REPETICION.indexOf(x.recurrencia.tipo) >= 0 ? x.recurrencia : null;
+  const previa = r ? parseRec(r) : null;
+  let recTxt = '';
+  if (rec) {
+    const o = recSolo(rec);
+    // Último día de la serie: el que manda la Agenda; si no viene, el que ya se tenía.
+    if (fechaValida(x.hasta)) o.hasta = x.hasta; else if (previa && fechaValida(previa.hasta)) o.hasta = previa.hasta;
+    // Marcas de subtareas por fecha: si la Agenda no las manda (versión vieja), se dejan las que había.
+    if (x.subtareasPorFecha && typeof x.subtareasPorFecha === 'object' && !Array.isArray(x.subtareasPorFecha)) {
+      const m = {};
+      Object.keys(x.subtareasPorFecha).forEach(function (f) {
+        const l = x.subtareasPorFecha[f];
+        if (!fechaValida(f) || !Array.isArray(l)) return;
+        const ids = l.filter(function (s) { return s && s.hecha && s.id !== undefined && s.id !== ''; }).map(function (s) { return String(s.id); });
+        if (ids.length) m[f] = ids;
+      });
+      o.marcas = m;
+    } else if (previa && previa.marcas) o.marcas = previa.marcas;
+    recTxt = recTexto(o);
+  }
   const campos = {
     descripcion: String(e.titulo || ''),
     fecha: e.fecha,
     hecho: rec ? 0 : (e.hecha ? 1 : 0),
-    recurrencia: rec ? JSON.stringify(rec) : '',
+    recurrencia: recTxt,
     fechasHechas: listaFechas((x.fechasHechas || []).join(',')).sort().join(','),
     fechasOmitidas: listaFechas((x.fechasOmitidas || []).join(',')).sort().join(','),
     eliminado: 0
@@ -2011,28 +2421,50 @@ function aplicarElementoRecibido(e) {
     campos.horaFin = campos.horaInicio ? normalizarHora(x.horaFin) : '';
     if (campos.horaFin && campos.horaFin <= campos.horaInicio) campos.horaFin = '';
   }
+  const subsIn = Array.isArray(x.subtareas) ? x.subtareas.filter(function (s) { return s && typeof s === 'object'; }) : null;
+
+  // Subtareas: se crean las que no existen y, en una tarea que no se repite, se aplican las marcas.
+  // Nunca se borran ni se renombran desde la Agenda.
+  function planSubtareas(padreId) {
+    const crear = [], marcar = [];
+    if (!subsIn) return { crear: crear, marcar: marcar };
+    const existentes = db.Tareas.filter(function (h) { return h.padreId === padreId; });
+    subsIn.forEach(function (s, idx) {
+      const sid = s.id === undefined || s.id === null ? '' : String(s.id);
+      if (!sid) return;
+      const fila = existentes.find(function (h) { return idMensajeSub(h) === sid; });
+      if (!fila) crear.push({ sid: sid, texto: String(s.texto || ''), hecha: !!s.hecha, orden: idx + 1 });
+      else if (!fila.eliminado && !rec && !!fila.hecho !== !!s.hecha) marcar.push({ fila: fila, hecha: !!s.hecha });
+    });
+    return { crear: crear.filter(function (c) { return c.texto; }), marcar: marcar };
+  }
+  function aplicarSubtareas(padreId, plan) {
+    plan.crear.forEach(function (c) {
+      const id = buscar('Tareas', c.sid) ? padreId + '~' + c.sid : c.sid;
+      guardarRegistro('Tareas', { id: id, descripcion: c.texto, categoriaId: '', fecha: '', hecho: rec ? 0 : (c.hecha ? 1 : 0), orden: c.orden, padreId: padreId, eliminado: 0, cuadrante: '' }, { updatedAt: e.actualizadoEn, sinSalida: true });
+    });
+    plan.marcar.forEach(function (m) {
+      guardarRegistro('Tareas', Object.assign({}, m.fila, { hecho: m.hecha ? 1 : 0 }), { updatedAt: e.actualizadoEn, sinSalida: true });
+    });
+  }
 
   let guardada;
   if (r) {
     if (!(e.actualizadoEn > ultimaModificacion(r))) return false;
     // Una categoría que ya no existe se deja como estaba (se muestra "Sin categoría").
     if (!campos.categoriaId && r.categoriaId && !buscarCategoria(r.categoriaId)) campos.categoriaId = r.categoriaId;
-    const previaProxima = parseRec(r) ? proximaPendiente(r) : '';
-    const hechasAntes = listaFechas(r.fechasHechas);
     const igual = Object.keys(campos).every(function (k) { return String(r[k] === undefined ? '' : r[k]) === String(campos[k] === undefined ? '' : campos[k]); });
-    if (igual) return false;
+    const plan = planSubtareas(r.id);
+    if (igual && !plan.crear.length && !plan.marcar.length) return false;
     guardada = guardarRegistro('Tareas', Object.assign({}, r, campos), { updatedAt: e.actualizadoEn, sinSalida: true });
+    aplicarSubtareas(r.id, plan);
     salida.firmas[r.id] = recortarFirma(guardada, 'activa', '', guardada.fecha);
     delete salida.cola[r.id];
-    // Si en la Agenda se marcó una repetición como hecha, las subtareas parten de cero para la siguiente.
-    const nuevasHechas = listaFechas(guardada.fechasHechas).filter(function (f) { return hechasAntes.indexOf(f) < 0; });
-    if (rec && nuevasHechas.length && proximaPendiente(guardada) !== previaProxima) {
-      subtareasPlan(r.id).forEach(function (s) { if (s.hecho) guardarRegistro('Tareas', Object.assign({}, s, { hecho: 0 })); });
-    }
     return true;
   }
   const orden = planPrincipales().reduce(function (m, t) { return Math.max(m, t.orden); }, 0) + 1;
   guardada = guardarRegistro('Tareas', Object.assign({ id: e.id, categoriaId: '', cuadrante: '', orden: orden, padreId: '' }, campos), { updatedAt: e.actualizadoEn, sinSalida: true });
+  aplicarSubtareas(e.id, planSubtareas(e.id));
   salida.firmas[e.id] = recortarFirma(guardada, 'activa', '', guardada.fecha);
   delete salida.cola[e.id];
   return true;
@@ -2168,20 +2600,62 @@ function filaResumen(r) {
   fila.appendChild(c);
   const cuerpo = crearEl('button', 'cuerpo-resumen');
   cuerpo.type = 'button';
-  cuerpo.setAttribute('aria-label', 'Editar ' + r.descripcion);
+  cuerpo.setAttribute('aria-label', 'Ver ' + r.descripcion);
   cuerpo.appendChild(crearEl('span', 'texto-tarea', r.descripcion));
   const meta1 = crearEl('span', 'meta-resumen');
   const subs = subtareasPlan(r.id);
   if (q) { const p = crearEl('span', 'chip chip-q q-' + q); p.appendChild(crearEl('span', 'punto-mini')); p.appendChild(document.createTextNode(datosCuadrante(q).nombre)); meta1.appendChild(p); }
   const nomCat = nombreCategoria(r.categoriaId);
   if (nomCat) { const cc = crearEl('span', 'chip chip-cat con-color', nomCat); pintarCategoria(cc, r.categoriaId); meta1.appendChild(cc); }
-  if (subs.length) meta1.appendChild(crearEl('span', 'chip vacio', subs.filter(function (s) { return s.hecho; }).length + '/' + subs.length + ' subtareas'));
+  if (subs.length) meta1.appendChild(crearEl('span', 'chip vacio', subs.filter(function (s) { return subHecha(s, r); }).length + '/' + subs.length + ' subtareas'));
   if (meta1.childNodes.length) cuerpo.appendChild(meta1);
-  cuerpo.addEventListener('click', function () { abrirFormularioPlan(r); });
+  cuerpo.addEventListener('click', function () { abrirDetalleTarea(r.id); });
   fila.appendChild(cuerpo);
   const fe = fechaEfectiva(r);
   fila.appendChild(crearEl('span', 'fecha-resumen' + (fe < hoyISO() ? ' atrasada' : ''), (parseRec(r) ? '↻ ' : '') + textoFecha(fe) + (textoHora(r) ? ' ' + textoHora(r) : '')));
   return fila;
+}
+
+// Ventana para ver una tarea completa (con sus subtareas) y, desde ahí, modificarla.
+function abrirDetalleTarea(id) {
+  const r = buscar('Tareas', id);
+  if (!r || r.eliminado) return;
+  const caja = crearHoja(r.descripcion);
+  const chips = crearEl('div', 'chips');
+  const nomCat = nombreCategoria(r.categoriaId);
+  const cCat = crearEl('span', 'chip chip-cat' + (nomCat ? ' con-color' : ' vacio'), nomCat || 'Sin categoría');
+  if (nomCat) pintarCategoria(cCat, r.categoriaId);
+  chips.appendChild(cCat);
+  const q = cuadranteValido(r.cuadrante);
+  const cQ = crearEl('span', 'chip chip-q' + (q ? ' q-' + q : ' vacio'));
+  if (q) cQ.appendChild(crearEl('span', 'punto-mini'));
+  cQ.appendChild(document.createTextNode(q ? datosCuadrante(q).nombre : 'Sin cuadrante'));
+  chips.appendChild(cQ);
+  const f = fechaEfectiva(r), hoy = hoyISO();
+  const hecha = terminada(r);
+  chips.appendChild(crearEl('span', 'chip chip-fecha' + (!f ? ' vacio' : (!hecha && f < hoy ? ' atrasada' : (f === hoy ? ' hoy' : ''))),
+    (parseRec(r) && f ? '↻ ' : '') + (f && !hecha && f < hoy ? 'Atrasada · ' + textoFecha(f) : textoFecha(f)) + (f && textoHora(r) ? ', ' + textoHora(r) : '')));
+  caja.appendChild(chips);
+  if (parseRec(r)) caja.appendChild(crearEl('p', 'texto-suave', textoRepeticion(r) + (hastaDe(r) ? ', hasta el ' + textoFecha(hastaDe(r)).toLowerCase() : '') + '.'));
+  const subs = subtareasPlan(r.id);
+  if (subs.length) {
+    caja.appendChild(crearEl('div', 'subtitulo-alerta', 'Subtareas'));
+    const lista = crearEl('div', 'subtareas');
+    subs.forEach(function (s) {
+      const fila = crearEl('div', 'fila' + (subHecha(s, r) ? ' hecha' : ''));
+      const c = casillaPlan(s);
+      c.addEventListener('click', function () { setTimeout(function () { abrirDetalleTarea(id); }, 0); });
+      fila.appendChild(c);
+      fila.appendChild(crearEl('span', 'texto-tarea', s.descripcion));
+      lista.appendChild(fila);
+    });
+    caja.appendChild(lista);
+  }
+  const acc = crearEl('div', 'hoja-acciones');
+  acc.appendChild(botonHoja('Modificar', 'boton-principal', function () { cerrarHoja(); abrirFormularioPlan(buscar('Tareas', id)); }));
+  if (!hecha) acc.appendChild(botonHoja('Marcar hecha', '', function () { cerrarHoja(); completarPlanificada(id); }));
+  acc.appendChild(botonHoja('Cerrar', '', cerrarHoja));
+  caja.appendChild(acc);
 }
 
 function bloqueResumen(titulo, lista, clase, vacio) {
@@ -2194,6 +2668,37 @@ function bloqueResumen(titulo, lista, clase, vacio) {
   return t;
 }
 
+// Filas de Rápidas y Fijas dentro del Resumen (se marcan desde aquí).
+function filaResumenSimple(texto, metaChips, hecha, alMarcar, alAbrir) {
+  const fila = crearEl('div', 'fila fila-resumen');
+  const c = crearEl('button', 'casilla');
+  c.type = 'button';
+  c.setAttribute('role', 'checkbox'); c.setAttribute('aria-checked', 'false'); c.setAttribute('aria-label', 'Marcar como hecha');
+  c.addEventListener('click', function () { alMarcar(); renderizarResumen(); });
+  fila.appendChild(c);
+  const cuerpo = crearEl('button', 'cuerpo-resumen');
+  cuerpo.type = 'button';
+  cuerpo.appendChild(crearEl('span', 'texto-tarea', texto));
+  if (metaChips.length) {
+    const m = crearEl('span', 'meta-resumen');
+    metaChips.forEach(function (x) { m.appendChild(x); });
+    cuerpo.appendChild(m);
+  }
+  cuerpo.addEventListener('click', alAbrir);
+  fila.appendChild(cuerpo);
+  return fila;
+}
+
+function bloqueResumenFilas(titulo, filas, clase, vacio) {
+  const t = crearEl('div', 'tarjeta bloque-resumen ' + clase);
+  const h = crearEl('h2', '', titulo);
+  h.appendChild(crearEl('span', 'contador-resumen', String(filas.length)));
+  t.appendChild(h);
+  if (!filas.length) t.appendChild(crearEl('p', 'texto-suave', vacio));
+  filas.forEach(function (f) { t.appendChild(f); });
+  return t;
+}
+
 function renderizarResumen() {
   const g = gruposResumen();
   const aviso = g.atrasadas.length + g.hoy.length;
@@ -2202,13 +2707,54 @@ function renderizarResumen() {
   const cont = document.getElementById('resumenContenido');
   if (!cont) return;
   cont.textContent = '';
-  const sinFecha = planPrincipales().filter(function (r) { return !r.hecho && !fechaValida(r.fecha); }).length;
-  const rapidas = rapidasVivas().filter(function (r) { return !r.padreId && !r.hecho; }).length;
+  const hoy = hoyISO();
+  const sinFecha = planPrincipales().filter(function (r) { return !r.hecho && !fechaValida(fechaEfectiva(r) || r.fecha); });
+  const rapidas = principalesRapidas().filter(function (r) { return !r.hecho; }).sort(porOrden);
+  const fijas = fijasVivas().filter(function (f) { return estadoFija(f, hoy).estado === 'pendiente'; });
+
+  const fe = document.getElementById('fechaResumen');
+  if (fe) {
+    const p = hoy.split('-').map(Number);
+    const d = new Date(p[0], p[1] - 1, p[2]);
+    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    fe.textContent = dias[d.getDay()] + ' ' + p[2] + ' de ' + meses[p[1] - 1];
+  }
+  const sub = document.getElementById('subtituloResumen');
+  if (sub) {
+    const partes = [];
+    if (g.atrasadas.length) partes.push(g.atrasadas.length + (g.atrasadas.length === 1 ? ' atrasada' : ' atrasadas'));
+    partes.push(g.hoy.length + ' para hoy');
+    partes.push(rapidas.length + (rapidas.length === 1 ? ' rápida' : ' rápidas'));
+    partes.push(fijas.length + (fijas.length === 1 ? ' fija' : ' fijas'));
+    sub.textContent = partes.join(' · ');
+  }
+
   cont.appendChild(bloqueResumen('Atrasadas', g.atrasadas, 'resumen-atrasadas', 'Nada atrasado.'));
   cont.appendChild(bloqueResumen('Hoy', g.hoy, 'resumen-hoy', 'Nada para hoy.'));
   cont.appendChild(bloqueResumen('Próximos 7 días', g.proximas, 'resumen-proximas', 'Nada en los próximos 7 días.'));
-  cont.appendChild(crearEl('p', 'texto-suave pie-resumen',
-    rapidas + ' tarea(s) rápida(s) pendiente(s) · ' + sinFecha + ' planificada(s) sin fecha'));
+
+  const filasFijas = fijas.map(function (f) {
+    const e = estadoFija(f, hoy);
+    const chips = [crearEl('span', 'chip vacio', textoFrecuencia(f))];
+    chips.push(crearEl('span', 'chip chip-fecha' + (e.occ === hoy ? ' hoy' : ' atrasada'), e.occ === hoy ? 'Toca hoy' : 'Pendiente desde ' + textoFecha(e.occ).toLowerCase()));
+    const subs = subtareasFija(f.id);
+    if (subs.length) chips.push(crearEl('span', 'chip vacio', subs.filter(function (s) { return subtareaFijaHecha(s, f, hoy); }).length + '/' + subs.length + ' subtareas'));
+    return filaResumenSimple(f.texto, chips, false, function () { alternarFija(f.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Fijas'); });
+  });
+  cont.appendChild(bloqueResumenFilas('Fijas pendientes', filasFijas, 'resumen-fijas', 'Todas las fijas al día.'));
+
+  const filasRapidas = rapidas.map(function (r) {
+    const chips = [];
+    const q = cuadranteValido(r.cuadrante);
+    if (q) { const p = crearEl('span', 'chip chip-q q-' + q); p.appendChild(crearEl('span', 'punto-mini')); p.appendChild(document.createTextNode(datosCuadrante(q).nombre)); chips.push(p); }
+    const subs = subtareasRapidas(r.id);
+    if (subs.length) chips.push(crearEl('span', 'chip vacio', subs.filter(function (s) { return s.hecho; }).length + '/' + subs.length + ' subtareas'));
+    return filaResumenSimple(r.texto, chips, false, function () { alternarHecho(r.id); }, function () { irA('Rapidas'); mostrarVistaRapidas('Rapidas'); });
+  });
+  cont.appendChild(bloqueResumenFilas('Rápidas pendientes', filasRapidas, 'resumen-rapidas', 'No hay rápidas pendientes.'));
+
+  if (sinFecha.length) cont.appendChild(bloqueResumen('Planificadas sin fecha', sinFecha, 'resumen-sinfecha', ''));
 }
 
 // Campana: lista lo atrasado y lo de hoy.
@@ -2651,16 +3197,22 @@ async function forzarActualizacion() {
 // ============================================================
 function iniciar() {
 
-  document.querySelectorAll('.nav-item').forEach(function (b) {
+  document.querySelectorAll('.nav-item[data-pantalla]').forEach(function (b) {
     b.addEventListener('click', function () { irA(b.getAttribute('data-pantalla')); });
   });
-  document.getElementById('botonAgregar').addEventListener('click', accionCentral);
   document.getElementById('botonCampana').addEventListener('click', abrirAlertas);
   document.getElementById('puntoSync').addEventListener('click', function () {
     mostrarAvisoFlotante(mensajeSync);
   });
   document.getElementById('botonForzar').addEventListener('click', forzarActualizacion);
 
+  let ultimoErrorMostrado = 0;
+  window.addEventListener('error', function (ev) {
+    if (Date.now() - ultimoErrorMostrado < 10000) return;
+    ultimoErrorMostrado = Date.now();
+    mostrarAvisoFlotante('Error en la app: ' + (ev && ev.message ? ev.message : 'desconocido'));
+  });
+  migrarMarcasAntiguas();
   iniciarConfiguracion();
   iniciarRapidas();
   iniciarMatriz();
