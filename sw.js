@@ -4,7 +4,7 @@
 // Usa red primero (máximo 4 s) y cae a la caché si no hay internet.
 // La caché se llama "tareas-v" + VERSION, distinta de la de Compras.
 // ============================================================
-const VERSION = '11';
+const VERSION = '14';
 const CACHE = 'tareas-v' + VERSION;
 const ARCHIVOS = [
   './',
@@ -12,6 +12,8 @@ const ARCHIVOS = [
   'app.js',
   'schema.js',
   'styles.css',
+  'fonts/fraunces.woff2',
+  'fonts/inter.woff2',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
