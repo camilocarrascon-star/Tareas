@@ -356,3 +356,8 @@ input.campo-error { border-color: var(--error); background: rgba(251, 113, 133, 
 .bloque-alcance button { width: 100%; border: 1px solid rgba(34, 211, 238, .5); border-radius: 14px; padding: 12px; min-height: 48px; font-family: inherit; font-size: 15px; font-weight: 600; background: transparent; color: var(--cyan-claro); }
 .bloque-alcance .boton-peligro { background: var(--error); color: #1a0508; border: 0; }
 .bloque-alcance p { margin: 0; }
+
+/* Dentro de las hojas */
+.hoja-inferior .chips { margin-left: 0; margin-top: 10px; }
+.hoja-inferior .subtareas { margin-left: 0; }
+.hoja-acciones button { white-space: nowrap; font-size: 14.5px; padding: 12px 8px; }
