@@ -4,7 +4,7 @@
 // Usa red primero (máximo 4 s) y cae a la caché si no hay internet.
 // La caché se llama "tareas-v" + VERSION, distinta de la de Compras.
 // ============================================================
-const VERSION = '16';
+const VERSION = '17';
 const CACHE = 'tareas-v' + VERSION;
 const ARCHIVOS = [
   './',
@@ -25,7 +25,12 @@ const TIEMPO_RED_MS = 4000;
 self.addEventListener('install', function (e) {
   e.waitUntil(
     caches.open(CACHE)
-      .then(function (c) { return c.addAll(ARCHIVOS.map(function (a) { return new Request(a, { cache: 'reload' }); })); })
+      .then(function (c) {
+        // Guarda cada archivo por separado: si uno falta (404), los demás igual se guardan.
+        return Promise.all(ARCHIVOS.map(function (a) {
+          return c.add(new Request(a, { cache: 'reload' })).catch(function () { /* archivo ausente: se ignora */ });
+        }));
+      })
       .then(function () { return self.skipWaiting(); })
   );
 });
